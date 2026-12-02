@@ -1497,6 +1497,17 @@ nav a:hover {
 .meter-upload-bar { width: 220px; height: 8px; border-radius: 999px; background: #dbeafe; overflow: hidden; }
 .meter-upload-bar > span { display: block; height: 100%; border-radius: inherit; background: #2563eb; transition: width 0.4s ease; }
 @media (prefers-reduced-motion: reduce) { .meter-upload-bar > span { transition: none; } }
+/* Upload Invoices minimised to the bottom-right corner while processing. */
+.meter-upload-mini {
+  position: fixed; right: 20px; bottom: 20px; z-index: 1400;
+  display: flex; align-items: center; gap: 12px; width: 320px; max-width: calc(100vw - 40px);
+  padding: 10px 12px; border: 1px solid #bfdbfe; border-radius: 12px;
+  background: #ffffff; box-shadow: 0 12px 32px rgba(15, 23, 42, 0.2);
+}
+.meter-upload-mini-image { flex-shrink: 0; transform: scale(0.6); transform-origin: center; margin: -14px; }
+.meter-upload-mini-body { display: grid; gap: 6px; flex: 1; min-width: 0; }
+.meter-upload-mini-body strong { color: #1d4ed8; font-variant-numeric: tabular-nums; }
+.meter-upload-mini .meter-upload-bar { width: 100%; }
 
 .extract-pdf-scan-line {
   position: absolute;

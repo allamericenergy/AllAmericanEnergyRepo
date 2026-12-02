@@ -4,7 +4,7 @@ import { DeleteRecordButton } from "./DeleteRecordButton";
 import { formatCompanyPhone } from "../../lib/companyPhone";
 import { contractMeterLabel } from "../../lib/contractMeterLabel";
 import { Alert, Autocomplete, Badge, Button, Checkbox, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, IconButton, InputAdornment, MenuItem, TextField, Tooltip } from "@mui/material";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { isAxiosError } from "axios";
 import { Activity, ArrowLeftRight, Building2, Columns3, Droplet, Eye, FileText, Flame, Folder, FolderOpen, GitBranch, PanelLeftClose, Pencil, Plus, Power, Trash2, Upload, Waves, Zap } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -134,9 +134,11 @@ export function DashboardPage({ view }: DashboardPageProps) {
   useEffect(() => setViewedInvoice(null), [viewedMeter?.id]);
   // Upload Invoices (meter view): PDFs picked for ExtractPDF + account number check.
   const meterInvoiceInput = useRef<HTMLInputElement | null>(null);
-  const [meterInvoiceFiles, setMeterInvoiceFiles] = useState<File[] | null>(null);
+  // Kept outside the meter view so processing continues (minimised) if the meter view closes.
+  const [meterInvoiceUpload, setMeterInvoiceUpload] = useState<{ files: File[]; accountNumber: string | null | undefined } | null>(null);
   const [meterInvoiceUploadError, setMeterInvoiceUploadError] = useState("");
-  useEffect(() => { setMeterInvoiceUploadError(""); setMeterInvoiceFiles(null); }, [viewedMeter?.id]);
+  const queryClient = useQueryClient();
+  useEffect(() => setMeterInvoiceUploadError(""), [viewedMeter?.id]);
   const [meterTray, setMeterTray] = useState(false);
   const [editingMeterId, setEditingMeterId] = useState<MeterRow["id"] | null>(null);
   const [savingMeter, setSavingMeter] = useState(false);
@@ -3668,7 +3670,9 @@ export function DashboardPage({ view }: DashboardPageProps) {
         </DialogActions>
       </Dialog>
 
-      <Dialog open={Boolean(viewedMeter)} onClose={() => setViewedMeter(null)} fullWidth maxWidth="xl" aria-labelledby="meter-view-title" slotProps={{ paper: { className: "company-account-dialog" } }}>
+      {meterInvoiceUpload ? <MeterInvoiceUploadDialog files={meterInvoiceUpload.files} meterAccountNumber={meterInvoiceUpload.accountNumber}
+        onClose={() => setMeterInvoiceUpload(null)} onSaved={() => void queryClient.invalidateQueries({ queryKey: ["viewed-meter-invoices"] })} /> : null}
+      <Dialog open={Boolean(viewedMeter)} onClose={() => setViewedMeter(null)} disableEnforceFocus={Boolean(meterInvoiceUpload)} fullWidth maxWidth="xl" aria-labelledby="meter-view-title" slotProps={{ paper: { className: "company-account-dialog" } }}>
         <DialogContent className="company-account-view">
           {viewedMeter ? (
             <>
@@ -3691,7 +3695,7 @@ export function DashboardPage({ view }: DashboardPageProps) {
                   <Button variant="outlined" startIcon={<ArrowLeftRight size={16} />} onClick={() => openInvoiceCompare({
                     type: invoiceTypeForProduct(viewedMeter.product), accountNumber: viewedMeter.accountNumber, companyId: viewedMeter.companyId, companyName: viewedMeterCompanyLabel
                   })}>Compare Invoices</Button>
-                  <Button variant="outlined" startIcon={<Upload size={16} />} onClick={() => meterInvoiceInput.current?.click()}>Upload Invoices</Button>
+                  <Button variant="outlined" startIcon={<Upload size={16} />} disabled={Boolean(meterInvoiceUpload)} onClick={() => meterInvoiceInput.current?.click()}>Upload Invoices</Button>
                   <input ref={meterInvoiceInput} hidden multiple type="file" accept=".pdf,application/pdf" onChange={(event) => {
                     const selected = Array.from(event.target.files ?? []);
                     event.target.value = "";
@@ -3699,15 +3703,13 @@ export function DashboardPage({ view }: DashboardPageProps) {
                     const rejected = selected.filter((file) => !isPdfFile(file));
                     setMeterInvoiceUploadError(rejected.length ? `Only PDF files can be uploaded. Not uploaded: ${rejected.map((file) => file.name).join(", ")}` : "");
                     const pdfs = selected.filter(isPdfFile);
-                    if (pdfs.length) setMeterInvoiceFiles(pdfs);
+                    if (pdfs.length) setMeterInvoiceUpload({ files: pdfs, accountNumber: viewedMeter.accountNumber });
                   }} />
                   <Button variant="outlined" startIcon={<Pencil size={16} />} onClick={() => { const meter = viewedMeter; setViewedMeter(null); editMeter(meter); }}>Edit Meter</Button>
                   <Button onClick={() => setViewedMeter(null)}>Close</Button>
                 </div>
               </div>
               {meterInvoiceUploadError ? <Alert severity="error" onClose={() => setMeterInvoiceUploadError("")} sx={{ mb: 2 }}>{meterInvoiceUploadError}</Alert> : null}
-              {meterInvoiceFiles ? <MeterInvoiceUploadDialog files={meterInvoiceFiles} meterAccountNumber={viewedMeter.accountNumber}
-                onClose={() => setMeterInvoiceFiles(null)} onSaved={() => void viewedMeterInvoices.refetch()} /> : null}
               <div className={`company-account-layout contract-account-layout${meterTray ? "" : " company-account-layout-collapsed"}`}>
                 <div className="company-account-side">
                   <div className="company-account-tray" role="group" aria-label="Meter details">

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { Alert, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle } from "@mui/material";
+import { createPortal } from "react-dom";
+import { Alert, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Tooltip } from "@mui/material";
 import { isAxiosError } from "axios";
-import { Database, FileText } from "lucide-react";
+import { Database, FileText, Maximize2, Minimize2 } from "lucide-react";
 import { api } from "../../lib/api";
 import { billFileMessage, uploadInvoiceBillFile, type BillFileUpload } from "../../lib/uploadInvoiceBillFile";
 
@@ -73,6 +74,9 @@ export function MeterInvoiceUploadDialog({ files, meterAccountNumber, onClose, o
   const [running, setRunning] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
+  // Minimised to the bottom-right corner while PDFs are processing; restored when done.
+  const [minimized, setMinimized] = useState(false);
+  useEffect(() => setMinimized(running), [running]);
   const request = useRef<AbortController | null>(null);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -183,22 +187,43 @@ export function MeterInvoiceUploadDialog({ files, meterAccountNumber, onClose, o
   const done = items.filter((item) => item.status === "Done" || item.status === "Failed").length;
   const percent = items.length ? Math.min(100, Math.round(items.reduce((sum, item) => sum + itemProgress(item, now), 0) / items.length)) : 0;
 
-  return <Dialog open onClose={close} fullWidth maxWidth="md" aria-labelledby="meter-upload-invoices-title">
-    <DialogTitle id="meter-upload-invoices-title">Upload Invoices</DialogTitle>
+  const processingImage = <div className="member-bill-processing-image" aria-hidden="true">
+    <span className="member-bill-processing-ring" />
+    <FileText size={34} />
+    <span className="extract-pdf-scan-line" />
+    <span className="member-bill-processing-dot dot-one" />
+    <span className="member-bill-processing-dot dot-two" />
+    <span className="member-bill-processing-dot dot-three" />
+  </div>;
+
+  return <>
+  {minimized ? createPortal(
+    <div className="meter-upload-mini" role="region" aria-label="Upload Invoices processing">
+      <div className="meter-upload-mini-image">{processingImage}</div>
+      <div className="meter-upload-mini-body" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}
+        aria-label={`Processing invoices, ${percent}% complete`}>
+        <strong>Upload Invoices · {percent}%</strong>
+        <div className="meter-upload-bar"><span style={{ width: `${percent}%` }} /></div>
+        <span className="muted">{done} of {items.length} done</span>
+      </div>
+      <Tooltip title="Open Upload Invoices">
+        <IconButton size="small" aria-label="Open Upload Invoices" onClick={() => setMinimized(false)}><Maximize2 size={16} /></IconButton>
+      </Tooltip>
+    </div>,
+    document.body
+  ) : null}
+  <Dialog open={!minimized} onClose={close} fullWidth maxWidth="md" aria-labelledby="meter-upload-invoices-title">
+    <DialogTitle id="meter-upload-invoices-title" sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+      Upload Invoices
+      {running ? <Tooltip title="Minimise">
+        <IconButton size="small" aria-label="Minimise Upload Invoices" onClick={() => setMinimized(true)}><Minimize2 size={16} /></IconButton>
+      </Tooltip> : null}
+    </DialogTitle>
     <DialogContent className={`meter-upload-content${running ? " is-processing" : ""}`}>
       {running ? <div className="extract-pdf-overlay meter-upload-overlay">
         <div className="meter-upload-progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}
           aria-label={`Processing invoices, ${percent}% complete`}>
-          <div className="extract-pdf-processing">
-            <div className="member-bill-processing-image" aria-hidden="true">
-              <span className="member-bill-processing-ring" />
-              <FileText size={34} />
-              <span className="extract-pdf-scan-line" />
-              <span className="member-bill-processing-dot dot-one" />
-              <span className="member-bill-processing-dot dot-two" />
-              <span className="member-bill-processing-dot dot-three" />
-            </div>
-          </div>
+          <div className="extract-pdf-processing">{processingImage}</div>
           <strong className="meter-upload-percent">{percent}%</strong>
           <div className="meter-upload-bar"><span style={{ width: `${percent}%` }} /></div>
           <span className="muted">Processing invoices… {done} of {items.length} done</span>
@@ -239,5 +264,6 @@ export function MeterInvoiceUploadDialog({ files, meterAccountNumber, onClose, o
         {saving ? "Saving…" : `Submit to DB (${savable.length})`}
       </Button>
     </DialogActions>
-  </Dialog>;
+  </Dialog>
+  </>;
 }
