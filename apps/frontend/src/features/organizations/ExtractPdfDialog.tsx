@@ -6,6 +6,7 @@ import { Columns3, Database, FileText, Upload } from "lucide-react";
 import { IntiliGrid, type GridColumn } from "@intiligrid";
 import { api } from "../../lib/api";
 import { CreateUploadsDialog } from "./CreateUploadsDialog";
+import { billFileMessage, uploadInvoiceBillFile, type BillFileUpload } from "../../lib/uploadInvoiceBillFile";
 
 const MAX_FILE_MB = 15;
 // Claude reads each bill in roughly 20–60 seconds; a few at once keeps large batches moving.
@@ -113,6 +114,8 @@ export function ExtractPdfDialog({ open, onClose, resume }: { open: boolean; onC
   const [saveError, setSaveError] = useState("");
   // Save outcome per upload id; cleared whenever the files are extracted again.
   const [saved, setSaved] = useState<Record<string, SaveResult>>({});
+  // Upload of each inserted invoice's PDF to its company's UtilityBills/<product> folder.
+  const [fileUploads, setFileUploads] = useState<Record<string, "uploading" | BillFileUpload>>({});
   // Upload ids of duplicates waiting for the user to confirm or skip.
   const [pendingDuplicates, setPendingDuplicates] = useState<string[]>([]);
   // Upload ids with no matching meter, shown in the "add meter?" confirmation.
@@ -156,6 +159,7 @@ export function ExtractPdfDialog({ open, onClose, resume }: { open: boolean; onC
     request.current = controller;
     setLoading(true);
     setSaved({});
+    setFileUploads({});
     setSaveError("");
     setPendingDuplicates([]);
     setPendingMissingMeters([]);
@@ -259,6 +263,15 @@ export function ExtractPdfDialog({ open, onClose, resume }: { open: boolean; onC
         return result?.status === "failed" && result.code === "METER_NOT_FOUND";
       }).map((item) => item.id);
       setPendingMissingMeters((current) => [...new Set([...current, ...missing])]);
+      const inserted = items.flatMap((item, index) => {
+        const result = data.data[index];
+        return result?.status === "inserted" ? [{ item, result }] : [];
+      });
+      setFileUploads((current) => ({ ...current, ...Object.fromEntries(inserted.map(({ item }) => [item.id, "uploading" as const])) }));
+      await Promise.all(inserted.map(async ({ item, result }) => {
+        const upload = await uploadInvoiceBillFile(item.file, result.table, result.invoiceId);
+        setFileUploads((current) => ({ ...current, [item.id]: upload }));
+      }));
     } catch (cause) {
       const serverError = isAxiosError(cause) ? cause.response?.data?.error : undefined;
       setSaveError(typeof serverError === "string" ? serverError : serverError?.message ?? "Unable to save the invoices. Please try again.");
@@ -362,6 +375,7 @@ export function ExtractPdfDialog({ open, onClose, resume }: { open: boolean; onC
             event.target.value = "";
             if (!selected.length) return;
             setSaved({});
+            setFileUploads({});
             setSaveError("");
             setPendingDuplicates([]);
             setPendingMissingMeters([]);
@@ -420,7 +434,9 @@ export function ExtractPdfDialog({ open, onClose, resume }: { open: boolean; onC
         {savedResults.length ? <Alert severity={savedResults.some(({ result }) => result.status === "failed") ? "warning" : "success"} sx={{ mt: 2 }}>
           <strong>Database save</strong>
           <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>
-            {savedResults.map(({ id, result }) => <li key={id}><b>{result.fileName}</b>: {saveMessage(result)}</li>)}
+            {savedResults.map(({ id, result }) => <li key={id}><b>{result.fileName}</b>: {saveMessage(result)}
+              {fileUploads[id] === "uploading" ? <div>Uploading PDF to company folder…</div>
+                : fileUploads[id] ? <div>{billFileMessage(fileUploads[id] as BillFileUpload)}</div> : null}</li>)}
           </ul>
         </Alert> : null}
         <details style={{ marginTop: 16 }}>

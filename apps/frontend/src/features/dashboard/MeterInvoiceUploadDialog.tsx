@@ -3,6 +3,7 @@ import { Alert, Button, CircularProgress, Dialog, DialogActions, DialogContent, 
 import { isAxiosError } from "axios";
 import { Database, FileText } from "lucide-react";
 import { api } from "../../lib/api";
+import { billFileMessage, uploadInvoiceBillFile, type BillFileUpload } from "../../lib/uploadInvoiceBillFile";
 
 const MAX_FILE_MB = 15;
 const PARALLEL_EXTRACTIONS = 3;
@@ -25,6 +26,8 @@ interface UploadItem {
   account?: AccountCheck;
   saveMessage?: string;
   saveStatus?: "inserted" | "duplicate" | "failed";
+  /** Upload of the PDF to the company's UtilityBills/<product> folder after insert. */
+  fileUpload?: "uploading" | BillFileUpload;
 }
 type SaveResult =
   | { status: "inserted"; table: string; invoiceId: string }
@@ -160,7 +163,16 @@ export function MeterInvoiceUploadDialog({ files, meterAccountNumber, onClose, o
               : result.message
         });
       });
-      if (data.data.some((result) => result?.status === "inserted")) onSaved();
+      const inserted = toSave.flatMap((item, index) => {
+        const result = data.data[index];
+        return result?.status === "inserted" ? [{ item, result }] : [];
+      });
+      if (inserted.length) onSaved();
+      // Each inserted invoice's PDF goes to its company's UtilityBills/<product> folder.
+      inserted.forEach(({ item }) => update(item.id, { fileUpload: "uploading" }));
+      await Promise.all(inserted.map(async ({ item, result }) => {
+        update(item.id, { fileUpload: await uploadInvoiceBillFile(item.file, result.table, result.invoiceId) });
+      }));
     } catch (cause) {
       setSaveError(serverMessage(cause, "Unable to save the invoices. Please try again."));
     } finally {
@@ -208,6 +220,8 @@ export function MeterInvoiceUploadDialog({ files, meterAccountNumber, onClose, o
                       {accountText[item.account].text}
                       {item.result?.extraction.status === "needs_review" ? " Some values need review." : ""}
                       {item.saveMessage ? <div><b>{item.saveMessage}</b></div> : null}
+                      {item.fileUpload === "uploading" ? <div className="extract-pdf-row-status"><CircularProgress size={12} aria-hidden="true" /> Uploading PDF to company folder…</div>
+                        : item.fileUpload ? <div className={item.fileUpload.ok ? undefined : "error"}>{billFileMessage(item.fileUpload)}</div> : null}
                     </Alert> : null}
             </td>
           </tr>)}
