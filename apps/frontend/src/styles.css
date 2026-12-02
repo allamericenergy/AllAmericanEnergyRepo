@@ -2987,6 +2987,15 @@ nav a:hover {
   overflow-wrap: anywhere;
 }
 
+.company-account-header h1 .meter-view-heading-account {
+  align-self: flex-end;
+  padding-bottom: 0.2em;
+  color: #64748b;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
 .company-account-header h1 svg {
   width: 26px;
   height: 26px;

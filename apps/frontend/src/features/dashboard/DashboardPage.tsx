@@ -3678,7 +3678,11 @@ export function DashboardPage({ view }: DashboardPageProps) {
             <>
               <div className="company-account-header">
                 <div>
-                  <h1 id="meter-view-title"><Activity size={34} />Meter {viewedMeter.meter || viewedMeter.accountNumber || viewedMeter.id}</h1>
+                  <h1 id="meter-view-title"><Activity size={34} />Meter {viewedMeter.meter || viewedMeter.accountNumber || viewedMeter.id}
+                    {/* Account number in small type, unless the heading already shows it or the utility has none. */}
+                    {viewedMeter.meter && viewedMeter.accountNumber && viewedMeter.accountNumberSize !== 0
+                      ? <span className="meter-view-heading-account">Account # {viewedMeter.accountNumber}</span> : null}
+                  </h1>
                   <p>
                     <button type="button" className="grid-link-button" onClick={() => {
                       if (viewedMeter.companyId == null) return;
