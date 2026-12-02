@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Alert, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Tooltip } from "@mui/material";
 import { isAxiosError } from "axios";
 import { Database, FileText, Maximize2, Minimize2 } from "lucide-react";
 import { api } from "../../lib/api";
+import { meterOfLabel, splitBillByMeter, type BillMeter } from "../../lib/billMeters";
 import { billFileMessage, uploadInvoiceBillFile, type BillFileUpload } from "../../lib/uploadInvoiceBillFile";
 
 const MAX_FILE_MB = 15;
@@ -13,6 +14,8 @@ interface ExtractionResult {
   fileName: string;
   billType: string;
   bill: Record<string, string>;
+  /** Every meter on the bill; more than one gives one invoice row per meter. */
+  meters?: BillMeter[];
   extraction: { status: "complete" | "needs_review"; confidence?: number | null; processedOn?: string };
 }
 type AccountCheck = "matches" | "otherMeter" | "notFound" | "missing" | "unknown";
@@ -25,11 +28,16 @@ interface UploadItem {
   error?: string;
   result?: ExtractionResult;
   account?: AccountCheck;
-  saveMessage?: string;
-  saveStatus?: "inserted" | "duplicate" | "failed";
+}
+/** Save outcome of one invoice row (one meter of a bill). */
+interface RowSave {
+  status: "inserted" | "duplicate" | "failed";
+  message: string;
   /** Upload of the PDF to the company's UtilityBills/<product> folder after insert. */
   fileUpload?: "uploading" | BillFileUpload;
 }
+/** One invoice row: a whole bill, or one meter of a bill that lists several. */
+interface InvoiceRow { id: string; item: UploadItem; result?: ExtractionResult; meterLabel: string }
 type SaveResult =
   | { status: "inserted"; table: string; invoiceId: string }
   | { status: "duplicate"; matchCount: number; invoiceId: string }
@@ -74,6 +82,7 @@ export function MeterInvoiceUploadDialog({ files, meterAccountNumber, onClose, o
   const [running, setRunning] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
+  const [saves, setSaves] = useState<Record<string, RowSave>>({});
   // Minimised to the bottom-right corner while PDFs are processing; restored when done.
   const [minimized, setMinimized] = useState(false);
   useEffect(() => setMinimized(running), [running]);
@@ -141,41 +150,63 @@ export function MeterInvoiceUploadDialog({ files, meterAccountNumber, onClose, o
     onClose();
   }
 
-  // Only bills whose account number exists in the meter list can be inserted.
-  const savable = items.filter((item) => item.result && (item.account === "matches" || item.account === "otherMeter")
-    && item.saveStatus !== "inserted" && item.saveStatus !== "duplicate");
-  const duplicates = items.filter((item) => item.saveStatus === "duplicate");
+  // A bill listing several meters becomes one row per meter, each with all the
+  // bill's amounts and that meter's Meter and Service Ref/POD.
+  const rows = useMemo(() => items.flatMap((item): InvoiceRow[] => {
+    if (!item.result) return [{ id: item.id, item, meterLabel: "" }];
+    const parts = splitBillByMeter(item.result);
+    return parts.map((result, index) => ({
+      id: parts.length > 1 ? `${item.id}:m${index + 1}` : item.id, item, result, meterLabel: meterOfLabel(index, parts.length)
+    }));
+  }), [items]);
 
-  async function save(toSave: UploadItem[], allowDuplicate = false) {
+  // Only bills whose account number exists in the meter list can be inserted.
+  const savable = rows.filter((row) => row.result && (row.item.account === "matches" || row.item.account === "otherMeter")
+    && saves[row.id]?.status !== "inserted" && saves[row.id]?.status !== "duplicate");
+  const duplicates = rows.filter((row) => saves[row.id]?.status === "duplicate");
+  const setSave = (ids: string[], patch: Partial<RowSave>) => setSaves((current) => ({
+    ...current, ...Object.fromEntries(ids.map((id) => [id, { ...current[id], ...patch } as RowSave]))
+  }));
+
+  async function save(toSave: InvoiceRow[], allowDuplicate = false) {
     if (!toSave.length || saving) return;
     setSaving(true);
     setSaveError("");
     try {
       const { data } = await api.post<{ data: SaveResult[] }>("/utility-invoices", {
-        invoices: toSave.map((item) => ({
-          fileName: item.file.name, billType: item.result!.billType, bill: item.result!.bill, allowDuplicate,
-          extraction: { status: item.result!.extraction.status, confidence: item.result!.extraction.confidence ?? null, processedOn: item.result!.extraction.processedOn }
+        invoices: toSave.map(({ item, result }) => ({
+          fileName: item.file.name, billType: result!.billType, bill: result!.bill, allowDuplicate,
+          extraction: { status: result!.extraction.status, confidence: result!.extraction.confidence ?? null, processedOn: result!.extraction.processedOn }
         }))
       });
-      toSave.forEach((item, index) => {
-        const result = data.data[index];
-        if (!result) return;
-        update(item.id, {
-          saveStatus: result.status,
-          saveMessage: result.status === "inserted" ? `Saved to ${result.table} (Invoice ID ${result.invoiceId}).`
-            : result.status === "duplicate" ? `Duplicate: ${result.matchCount} existing invoice(s) with the same Account Number, Service Ref/POD, Meter and Statement Date.`
-              : result.message
+      setSaves((current) => {
+        const next = { ...current };
+        toSave.forEach((row, index) => {
+          const result = data.data[index];
+          if (!result) return;
+          next[row.id] = {
+            status: result.status,
+            message: result.status === "inserted" ? `Saved to ${result.table} (Invoice ID ${result.invoiceId}).`
+              : result.status === "duplicate" ? `Duplicate: ${result.matchCount} existing invoice(s) with the same Account Number, Service Ref/POD, Meter and Statement Date.`
+                : result.message
+          };
         });
+        return next;
       });
-      const inserted = toSave.flatMap((item, index) => {
+      const inserted = toSave.flatMap((row, index) => {
         const result = data.data[index];
-        return result?.status === "inserted" ? [{ item, result }] : [];
+        return result?.status === "inserted" ? [{ row, result }] : [];
       });
       if (inserted.length) onSaved();
-      // Each inserted invoice's PDF goes to its company's UtilityBills/<product> folder.
-      inserted.forEach(({ item }) => update(item.id, { fileUpload: "uploading" }));
-      await Promise.all(inserted.map(async ({ item, result }) => {
-        update(item.id, { fileUpload: await uploadInvoiceBillFile(item.file, result.table, result.invoiceId) });
+      // Each PDF goes once to its company's UtilityBills/<product> folder, even
+      // when it holds several meters; every meter row shows the outcome.
+      const byFile = new Map<File, typeof inserted>();
+      for (const entry of inserted) byFile.set(entry.row.item.file, [...(byFile.get(entry.row.item.file) ?? []), entry]);
+      await Promise.all([...byFile.values()].map(async (entries) => {
+        const ids = entries.map(({ row }) => row.id);
+        setSave(ids, { fileUpload: "uploading" });
+        const upload = await uploadInvoiceBillFile(entries[0].row.item.file, entries[0].result.table, entries[0].result.invoiceId);
+        setSave(ids, { fileUpload: upload });
       }));
     } catch (cause) {
       setSaveError(serverMessage(cause, "Unable to save the invoices. Please try again."));
@@ -230,26 +261,31 @@ export function MeterInvoiceUploadDialog({ files, meterAccountNumber, onClose, o
         </div>
       </div> : null}
       <table className="duplicate-invoice-table">
-        <thead><tr><th>PDF File</th><th>Bill Type</th><th>Account Number</th><th>Statement Date</th><th>Status</th></tr></thead>
+        <thead><tr><th>PDF File</th><th>Bill Type</th><th>Account Number</th><th>Meter</th><th>Service Ref/POD</th><th>Statement Date</th><th>Status</th></tr></thead>
         <tbody>
-          {items.map((item) => <tr key={item.id}>
-            <td>{item.file.name}</td>
-            <td>{item.result?.billType ?? "—"}</td>
-            <td>{item.result?.bill.accountNumber || "—"}</td>
-            <td>{item.result?.bill.statementDate || "—"}</td>
+          {rows.map(({ id, item, result, meterLabel }) => {
+            const rowSave = saves[id];
+            return <tr key={id}>
+            <td>{item.file.name}{meterLabel ? <div className="muted">{meterLabel}</div> : null}</td>
+            <td>{result?.billType ?? "—"}</td>
+            <td>{result?.bill.accountNumber || "—"}</td>
+            <td>{result?.bill.meter || "—"}</td>
+            <td>{result?.bill.serviceRefPod || "—"}</td>
+            <td>{result?.bill.statementDate || "—"}</td>
             <td>
               {item.status === "Extracting" ? <span className="extract-pdf-row-status"><CircularProgress size={12} aria-hidden="true" /> Reading…</span>
                 : item.status === "Checking" ? <span className="extract-pdf-row-status"><CircularProgress size={12} aria-hidden="true" /> Checking account…</span>
                   : item.error ? <Alert severity="error" sx={{ py: 0 }}>{item.error}</Alert>
                     : item.account ? <Alert severity={accountText[item.account].severity} sx={{ py: 0 }}>
                       {accountText[item.account].text}
-                      {item.result?.extraction.status === "needs_review" ? " Some values need review." : ""}
-                      {item.saveMessage ? <div><b>{item.saveMessage}</b></div> : null}
-                      {item.fileUpload === "uploading" ? <div className="extract-pdf-row-status"><CircularProgress size={12} aria-hidden="true" /> Uploading PDF to company folder…</div>
-                        : item.fileUpload ? <div className={item.fileUpload.ok ? undefined : "error"}>{billFileMessage(item.fileUpload)}</div> : null}
+                      {result?.extraction.status === "needs_review" ? " Some values need review." : ""}
+                      {rowSave?.message ? <div><b>{rowSave.message}</b></div> : null}
+                      {rowSave?.fileUpload === "uploading" ? <div className="extract-pdf-row-status"><CircularProgress size={12} aria-hidden="true" /> Uploading PDF to company folder…</div>
+                        : rowSave?.fileUpload ? <div className={rowSave.fileUpload.ok ? undefined : "error"}>{billFileMessage(rowSave.fileUpload)}</div> : null}
                     </Alert> : null}
             </td>
-          </tr>)}
+          </tr>;
+          })}
         </tbody>
       </table>
       {saveError ? <Alert severity="error" sx={{ mt: 2 }}>{saveError}</Alert> : null}

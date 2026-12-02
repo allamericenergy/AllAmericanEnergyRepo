@@ -6,6 +6,7 @@ import { Columns3, Database, FileText, Upload } from "lucide-react";
 import { IntiliGrid, type GridColumn } from "@intiligrid";
 import { api } from "../../lib/api";
 import { CreateUploadsDialog } from "./CreateUploadsDialog";
+import { meterOfLabel, splitBillByMeter, type BillMeter } from "../../lib/billMeters";
 import { billFileMessage, uploadInvoiceBillFile, type BillFileUpload } from "../../lib/uploadInvoiceBillFile";
 
 const MAX_FILE_MB = 15;
@@ -19,6 +20,8 @@ interface ExtractionResult {
   billType: string;
   bill: Record<string, string>;
   fields: ExtractedField[];
+  /** Every meter on the bill with its Service Ref/POD; more than one splits the bill into one row per meter. */
+  meters?: BillMeter[];
   requiredFields: string[];
   missingFields: string[];
   extraction: {
@@ -187,10 +190,18 @@ export function ExtractPdfDialog({ open, onClose, resume }: { open: boolean; onC
     }
   }
 
-  const results = useMemo(
-    () => uploads.filter((item): item is PdfUpload & { result: ExtractionResult } => Boolean(item.result)),
-    [uploads]
-  );
+  // One row per meter: a bill listing several meters becomes several invoices,
+  // each with all the bill's amounts and that meter's Meter and Service Ref/POD.
+  const results = useMemo(() => uploads.flatMap((item): Array<PdfUpload & { result: ExtractionResult; label: string }> => {
+    if (!item.result) return [];
+    const parts = splitBillByMeter(item.result);
+    return parts.map((result, index) => ({
+      ...item,
+      id: parts.length > 1 ? `${item.id}:m${index + 1}` : item.id,
+      result,
+      label: parts.length > 1 ? `${item.file.name} (${meterOfLabel(index, parts.length)})` : item.file.name
+    }));
+  }), [uploads]);
 
   // One grid per bill type, each showing that type's required fields.
   const billGroups = useMemo(() => {
@@ -219,7 +230,7 @@ export function ExtractPdfDialog({ open, onClose, resume }: { open: boolean; onC
         const lowConfidence = new Set(fields.filter((field) => field.confidence === "low").map((field) => field.key));
         const row: BillRow = {
           id: item.id,
-          fileName: item.file.name,
+          fileName: item.label,
           status: item.status,
           reviewNotes: extraction.issues.map((issue) => `${fieldLabel(issue.field)}: ${issue.message}`).join(" · ")
         };
@@ -268,9 +279,12 @@ export function ExtractPdfDialog({ open, onClose, resume }: { open: boolean; onC
         return result?.status === "inserted" ? [{ item, result }] : [];
       });
       setFileUploads((current) => ({ ...current, ...Object.fromEntries(inserted.map(({ item }) => [item.id, "uploading" as const])) }));
-      await Promise.all(inserted.map(async ({ item, result }) => {
-        const upload = await uploadInvoiceBillFile(item.file, result.table, result.invoiceId);
-        setFileUploads((current) => ({ ...current, [item.id]: upload }));
+      // A PDF with several meters is uploaded once; every meter row shows that outcome.
+      const byFile = new Map<File, typeof inserted>();
+      for (const entry of inserted) byFile.set(entry.item.file, [...(byFile.get(entry.item.file) ?? []), entry]);
+      await Promise.all([...byFile.values()].map(async (entries) => {
+        const upload = await uploadInvoiceBillFile(entries[0].item.file, entries[0].result.table, entries[0].result.invoiceId);
+        setFileUploads((current) => ({ ...current, ...Object.fromEntries(entries.map(({ item }) => [item.id, upload])) }));
       }));
     } catch (cause) {
       const serverError = isAxiosError(cause) ? cause.response?.data?.error : undefined;
@@ -310,7 +324,7 @@ export function ExtractPdfDialog({ open, onClose, resume }: { open: boolean; onC
   // Retryable once the meter has been added or corrected in the meter list.
   const meterNotFound = results.flatMap((item) => {
     const result = saved[item.id];
-    return result?.status === "failed" && result.code === "METER_NOT_FOUND" ? [{ id: item.id, fileName: item.file.name, message: result.message, bill: item.result.bill }] : [];
+    return result?.status === "failed" && result.code === "METER_NOT_FOUND" ? [{ id: item.id, fileName: item.label, message: result.message, bill: item.result.bill }] : [];
   });
   // Ask about missing meters only after any duplicate confirmation is answered.
   const missingMeterPrompt = duplicateRowsPending() ? [] : meterNotFound.filter((row) => pendingMissingMeters.includes(row.id));
@@ -349,13 +363,13 @@ export function ExtractPdfDialog({ open, onClose, resume }: { open: boolean; onC
   }
   const duplicateRows = results.flatMap((item) => {
     const result = saved[item.id];
-    return pendingDuplicates.includes(item.id) && result?.status === "duplicate" ? [{ id: item.id, result }] : [];
+    return pendingDuplicates.includes(item.id) && result?.status === "duplicate" ? [{ id: item.id, label: item.label, result }] : [];
   });
-  const savedResults = results.flatMap((item) => saved[item.id] ? [{ id: item.id, result: saved[item.id] }] : []);
+  const savedResults = results.flatMap((item) => saved[item.id] ? [{ id: item.id, label: item.label, result: saved[item.id] }] : []);
 
   const fieldRows: FieldRow[] = results.flatMap((item) => item.result.fields.map((field) => ({
     id: `${item.id}-${field.key}`,
-    fileName: item.file.name,
+    fileName: item.label,
     field: fieldLabel(field.key),
     value: field.value,
     page: field.page == null ? "—" : String(field.page),
@@ -405,7 +419,8 @@ export function ExtractPdfDialog({ open, onClose, resume }: { open: boolean; onC
           id: item.id, fileName: item.file.name, status: item.status,
           message: item.error ?? (item.result
             ? [`${item.result.billType} bill`, `${item.result.pageCount} page(s)`,
-              `${item.result.requiredFields.length - item.result.missingFields.length} of ${item.result.requiredFields.length} required fields found`].join(" · ")
+              `${item.result.requiredFields.length - item.result.missingFields.length} of ${item.result.requiredFields.length} required fields found`,
+              ...((item.result.meters?.length ?? 0) > 1 ? [`${item.result.meters!.length} meters — one invoice row per meter`] : [])].join(" · ")
             : "")
         }))} />
       </div> : null}
@@ -422,7 +437,7 @@ export function ExtractPdfDialog({ open, onClose, resume }: { open: boolean; onC
         {saveError ? <Alert severity="error" sx={{ mt: 2 }}>{saveError}</Alert> : null}
         {missingStatementDate.length ? <Alert severity="error" variant="filled" sx={{ mt: 2 }}>
           <strong>{missingStatementDate.length} invoice(s) not inserted — Statement Date is missing</strong>
-          <div>A statement date is required to save an invoice. Check these bills and extract them again: {missingStatementDate.map((item) => item.file.name).join(", ")}</div>
+          <div>A statement date is required to save an invoice. Check these bills and extract them again: {missingStatementDate.map((item) => item.label).join(", ")}</div>
         </Alert> : null}
         {meterNotFound.length ? <Alert severity="error" variant="filled" sx={{ mt: 2 }}>
           <strong>{meterNotFound.length} invoice(s) not inserted — meter not found in the meter list</strong>
@@ -434,7 +449,7 @@ export function ExtractPdfDialog({ open, onClose, resume }: { open: boolean; onC
         {savedResults.length ? <Alert severity={savedResults.some(({ result }) => result.status === "failed") ? "warning" : "success"} sx={{ mt: 2 }}>
           <strong>Database save</strong>
           <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>
-            {savedResults.map(({ id, result }) => <li key={id}><b>{result.fileName}</b>: {saveMessage(result)}
+            {savedResults.map(({ id, label, result }) => <li key={id}><b>{label}</b>: {saveMessage(result)}
               {fileUploads[id] === "uploading" ? <div>Uploading PDF to company folder…</div>
                 : fileUploads[id] ? <div>{billFileMessage(fileUploads[id] as BillFileUpload)}</div> : null}</li>)}
           </ul>
@@ -458,8 +473,8 @@ export function ExtractPdfDialog({ open, onClose, resume }: { open: boolean; onC
       <Button variant="contained" disabled={!uploads.some((item) => !item.error) || loading || saving} onClick={() => void submit()}>{loading ? "Extracting…" : "Submit"}</Button>
     </DialogActions>
     {createUploadsOpen ? <CreateUploadsDialog
-      bills={results.map(({ id, file, result }) => ({
-        id, fileName: file.name, accountNumber: result.bill.accountNumber ?? "", serviceRefPod: result.bill.serviceRefPod ?? "",
+      bills={results.map(({ id, label, result }) => ({
+        id, fileName: label, accountNumber: result.bill.accountNumber ?? "", serviceRefPod: result.bill.serviceRefPod ?? "",
         billType: result.billType, values: result.bill, needsReview: result.extraction.status === "needs_review",
         lowConfidence: result.fields.filter((field) => field.confidence === "low").map((field) => field.key)
       }))}
@@ -471,8 +486,8 @@ export function ExtractPdfDialog({ open, onClose, resume }: { open: boolean; onC
         <DialogContent>
           <Alert severity={resumePrompt?.meterAdded ? "success" : "warning"}>
             {resumePrompt?.meterAdded
-              ? <>The meter for <b>{resumeItem?.file.name}</b> was added to the meter list.</>
-              : <>No meter was saved for <b>{resumeItem?.file.name}</b>, so the invoice will fail the meter check again.</>}
+              ? <>The meter for <b>{resumeItem?.label}</b> was added to the meter list.</>
+              : <>No meter was saved for <b>{resumeItem?.label}</b>, so the invoice will fail the meter check again.</>}
           </Alert>
           <p>Do you want to insert this invoice into the database now?</p>
         </DialogContent>
@@ -511,8 +526,8 @@ export function ExtractPdfDialog({ open, onClose, resume }: { open: boolean; onC
         <table className="duplicate-invoice-table">
           <thead><tr><th>PDF File</th><th>Account Number</th><th>Meter</th><th>Service Ref/POD</th><th>Statement Date</th><th>Existing invoice(s)</th></tr></thead>
           <tbody>
-            {duplicateRows.map(({ id, result }) => <tr key={id}>
-              <td>{result.fileName}</td>
+            {duplicateRows.map(({ id, label, result }) => <tr key={id}>
+              <td>{label}</td>
               <td>{result.accountNumber || "—"}</td>
               <td>{result.meter || "—"}</td>
               <td>{result.serviceRefPod || "—"}</td>
