@@ -3961,6 +3961,11 @@ nav a:hover {
 .utility-rate-option { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 240px; }
 .utility-rate-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .utility-rate-actions { display: inline-flex; flex-shrink: 0; gap: 2px; }
+/* Utility Rate dropdown: count row + 5 rates visible, the rest scroll;
+   Add New Rate stays pinned at the bottom. Rows are a fixed 40px. */
+.utility-rate-menu .MuiMenuItem-root { min-height: 40px; height: 40px; }
+.utility-rate-menu { max-height: calc(40px * 7 + 16px) !important; }
+.utility-rate-menu .utility-rate-add { position: sticky; bottom: 0; z-index: 1; background: var(--mui-palette-background-paper, #fff); border-top: 1px solid rgba(0, 0, 0, 0.12); }
 
 /* Meter view → Related Invoice List: Bill Check cell turns green when
    Total New Charges + Balance Forward equals Total Invoice Cost, else orange. */

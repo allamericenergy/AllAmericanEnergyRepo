@@ -1305,6 +1305,10 @@ function LegacyTablePanel({ endpoint, tableName, singularName, pluralName }: Leg
       rates.push({ id: String(response.primaryKey ? rate[response.primaryKey] : index), name, row: rate as RateRow, utilityId });
       ratesByUtility.set(utilityId, rates);
     });
+    // Ascending by rate name; numeric parts compare as numbers (e.g. "R2" before "R10").
+    for (const rates of ratesByUtility.values()) {
+      rates.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }));
+    }
     return ratesByUtility;
   }, [utilityRates.data]);
   // Memoized so the grid columns below are not rebuilt on every render; a rebuilt
@@ -1362,7 +1366,7 @@ function LegacyTablePanel({ endpoint, tableName, singularName, pluralName }: Leg
               value=""
               onChange={() => undefined}
               onClick={(event) => event.stopPropagation()}
-              slotProps={{ select: { displayEmpty: true } }}
+              slotProps={{ select: { displayEmpty: true, MenuProps: { slotProps: { paper: { className: "utility-rate-menu" } } } } }}
               sx={{ minWidth: 190 }}
             >
               <MenuItem value="" disabled>{utilityRates.isLoading ? "Loading rates..." : rates.length ? `${rates.length} rate${rates.length === 1 ? "" : "s"}` : "No rates"}</MenuItem>
@@ -1385,7 +1389,7 @@ function LegacyTablePanel({ endpoint, tableName, singularName, pluralName }: Leg
                   ) : null}
                 </MenuItem>
               ))}
-              <MenuItem value="__add_rate__" onClick={(event) => {
+              <MenuItem value="__add_rate__" className="utility-rate-add" onClick={(event) => {
                 event.stopPropagation();
                 openUtilityRateForm(String(row.id));
               }}>
