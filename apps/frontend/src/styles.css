@@ -1488,6 +1488,16 @@ nav a:hover {
   background: #ffffff;
   box-shadow: 0 10px 30px rgba(15, 23, 42, 0.16);
 }
+/* Meter view → Upload Invoices: centered processing image with completion %. */
+.meter-upload-content { position: relative; }
+.meter-upload-content.is-processing { min-height: 320px; }
+.meter-upload-overlay { background: rgba(255, 255, 255, 0.8); }
+.meter-upload-progress { display: grid; justify-items: center; gap: 10px; text-align: center; }
+.meter-upload-percent { font-size: 1.75rem; line-height: 1; color: #1d4ed8; font-variant-numeric: tabular-nums; }
+.meter-upload-bar { width: 220px; height: 8px; border-radius: 999px; background: #dbeafe; overflow: hidden; }
+.meter-upload-bar > span { display: block; height: 100%; border-radius: inherit; background: #2563eb; transition: width 0.4s ease; }
+@media (prefers-reduced-motion: reduce) { .meter-upload-bar > span { transition: none; } }
+
 .extract-pdf-scan-line {
   position: absolute;
   left: 27px;

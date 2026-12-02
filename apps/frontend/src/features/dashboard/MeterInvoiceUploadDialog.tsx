@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle } from "@mui/material";
 import { isAxiosError } from "axios";
-import { Database } from "lucide-react";
+import { Database, FileText } from "lucide-react";
 import { api } from "../../lib/api";
 
 const MAX_FILE_MB = 15;
@@ -18,6 +18,8 @@ interface UploadItem {
   id: string;
   file: File;
   status: "Extracting" | "Checking" | "Done" | "Failed";
+  /** When extraction of this file started (ms), for the progress estimate. */
+  startedAt?: number;
   error?: string;
   result?: ExtractionResult;
   account?: AccountCheck;
@@ -28,6 +30,15 @@ type SaveResult =
   | { status: "inserted"; table: string; invoiceId: string }
   | { status: "duplicate"; matchCount: number; invoiceId: string }
   | { status: "failed"; message: string };
+
+// Extraction reports no progress, so each file's share eases toward 85% over
+// Claude's usual 20–60 s read; the account check moves it to 90%, done is 100%.
+function itemProgress(item: UploadItem, now: number) {
+  if (item.status === "Done" || item.status === "Failed") return 100;
+  if (item.status === "Checking") return 90;
+  if (!item.startedAt) return 0;
+  return 85 * (1 - Math.exp(-(now - item.startedAt) / 25_000));
+}
 
 const normalizeAccount = (value: unknown) => String(value ?? "").replace(/[^a-z0-9]/gi, "").toUpperCase();
 export const isPdfFile = (file: File) => /\.pdf$/i.test(file.name) && (!file.type || file.type === "application/pdf");
@@ -60,6 +71,12 @@ export function MeterInvoiceUploadDialog({ files, meterAccountNumber, onClose, o
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
   const request = useRef<AbortController | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!running) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 400);
+    return () => window.clearInterval(timer);
+  }, [running]);
 
   const update = (id: string, patch: Partial<UploadItem>) =>
     setItems((current) => current.map((item) => item.id === id ? { ...item, ...patch } : item));
@@ -90,6 +107,7 @@ export function MeterInvoiceUploadDialog({ files, meterAccountNumber, onClose, o
     setRunning(true);
     async function worker() {
       for (let item = queue.shift(); item && !controller.signal.aborted; item = queue.shift()) {
+        update(item.id, { startedAt: Date.now() });
         const form = new FormData();
         form.append("pdf", item.file);
         try {
@@ -151,13 +169,29 @@ export function MeterInvoiceUploadDialog({ files, meterAccountNumber, onClose, o
   }
 
   const done = items.filter((item) => item.status === "Done" || item.status === "Failed").length;
+  const percent = items.length ? Math.min(100, Math.round(items.reduce((sum, item) => sum + itemProgress(item, now), 0) / items.length)) : 0;
 
   return <Dialog open onClose={close} fullWidth maxWidth="md" aria-labelledby="meter-upload-invoices-title">
     <DialogTitle id="meter-upload-invoices-title">Upload Invoices</DialogTitle>
-    <DialogContent>
-      {running ? <p className="extract-pdf-row-status" role="status" aria-live="polite">
-        <CircularProgress size={14} thickness={5} aria-hidden="true" /> Extracting PDFs… {done} of {items.length} done
-      </p> : null}
+    <DialogContent className={`meter-upload-content${running ? " is-processing" : ""}`}>
+      {running ? <div className="extract-pdf-overlay meter-upload-overlay">
+        <div className="meter-upload-progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}
+          aria-label={`Processing invoices, ${percent}% complete`}>
+          <div className="extract-pdf-processing">
+            <div className="member-bill-processing-image" aria-hidden="true">
+              <span className="member-bill-processing-ring" />
+              <FileText size={34} />
+              <span className="extract-pdf-scan-line" />
+              <span className="member-bill-processing-dot dot-one" />
+              <span className="member-bill-processing-dot dot-two" />
+              <span className="member-bill-processing-dot dot-three" />
+            </div>
+          </div>
+          <strong className="meter-upload-percent">{percent}%</strong>
+          <div className="meter-upload-bar"><span style={{ width: `${percent}%` }} /></div>
+          <span className="muted">Processing invoices… {done} of {items.length} done</span>
+        </div>
+      </div> : null}
       <table className="duplicate-invoice-table">
         <thead><tr><th>PDF File</th><th>Bill Type</th><th>Account Number</th><th>Statement Date</th><th>Status</th></tr></thead>
         <tbody>
