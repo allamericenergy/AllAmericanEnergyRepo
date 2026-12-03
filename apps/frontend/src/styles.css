@@ -684,6 +684,12 @@ nav a:hover {
 
 .kpi-grid article,
 .panel,
+.status-badge.drop-requested {
+  color: #6d28d9;
+  background: #ede9fe;
+  border: 1px solid #c4b5fd;
+}
+
 .login-card {
   background: white;
   border: 1px solid #e3e8ef;
@@ -822,6 +828,7 @@ nav a:hover {
 .dashboard-contract-status b { font-size: 0.85rem; }
 .dashboard-contract-status.active { background: #0ab39c; }
 .dashboard-contract-status.inactive { background: #f06548; }
+.dashboard-contract-status.drop-requested { background: #7c3aed; }
 .dashboard-contract-status.ending-soon { background: #f7b84b; color: #3f2b00; }
 .dashboard-contract-status.ended { background: #ef1e1e; }
 
@@ -1844,6 +1851,7 @@ nav a:hover {
 
 .contract-summary-status.active { background: #0ab39c; }
 .contract-summary-status.inactive { background: #f06548; }
+.contract-summary-status.drop-requested { background: #7c3aed; }
 .contract-summary-status.ending-soon { background: #f7b84b; color: #3f2b00; }
 .contract-summary-status.ended { background: #ef1e1e; }
 

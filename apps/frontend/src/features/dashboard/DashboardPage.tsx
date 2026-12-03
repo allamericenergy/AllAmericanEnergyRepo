@@ -113,7 +113,7 @@ export function DashboardPage({ view }: DashboardPageProps) {
   const [savingContract, setSavingContract] = useState(false);
   const [isContractSubmitConfirmOpen, setIsContractSubmitConfirmOpen] = useState(false);
   const [selectedContracts, setSelectedContracts] = useState<ContractRow[]>([]);
-  const [contractSummaryFilter, setContractSummaryFilter] = useState<"" | "active" | "inactive" | "endingSoon" | "ended">("");
+  const [contractSummaryFilter, setContractSummaryFilter] = useState<"" | "active" | "inactive" | "dropRequested" | "endingSoon" | "ended">("");
   const [isUpdatingContractStatus, setIsUpdatingContractStatus] = useState(false);
   const [contractGridKey, setContractGridKey] = useState(0);
   const [togglingContractId, setTogglingContractId] = useState<ContractRow["id"] | null>(null);
@@ -224,7 +224,7 @@ export function DashboardPage({ view }: DashboardPageProps) {
   useEffect(() => {
     if (!isContractsView) return;
     const normalizedFilter = requestedContractFilter?.trim();
-    const matchingFilter = (["active", "inactive", "endingSoon", "ended"] as const)
+    const matchingFilter = (["active", "inactive", "dropRequested", "endingSoon", "ended"] as const)
       .find((filter) => filter.toLowerCase() === normalizedFilter?.toLowerCase());
     setContractSummaryFilter(matchingFilter ?? "");
     setSelectedContracts([]);
@@ -238,11 +238,19 @@ export function DashboardPage({ view }: DashboardPageProps) {
   }, [isMetersView, requestedMeterStatus]);
   const contracts = useQuery({
     queryKey: ["contracts", isContractsView || isCompaniesView ? "all" : viewedCompany?.id, user?.id],
-    queryFn: async () => (
-      await api.get("/reports/contracts", {
-        params: { companyId: isContractsView || isCompaniesView || viewedCompany?.companyType === "Company" ? undefined : viewedCompany?.id }
-      })
-    ).data as { total: number; data: ContractRow[] },
+    queryFn: async () => {
+      // The API returns at most 500 contracts per request, so fetch every page.
+      const companyId = isContractsView || isCompaniesView || viewedCompany?.companyType === "Company" ? undefined : viewedCompany?.id;
+      const data: ContractRow[] = [];
+      let total = 0;
+      do {
+        const page = (await api.get("/reports/contracts", { params: { companyId, take: 500, skip: data.length } })).data as { total: number; data: ContractRow[] };
+        total = page.total;
+        data.push(...page.data);
+        if (!page.data.length) break;
+      } while (data.length < total);
+      return { total, data };
+    },
     enabled: Boolean(viewedCompany) || isContractsView || isCompaniesView || (hasCompanyDashboard && isDashboardView),
     retry: false
   });
@@ -370,17 +378,20 @@ export function DashboardPage({ view }: DashboardPageProps) {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     return (contracts.data?.data ?? []).reduce((counts, contract) => {
-      if (contract.isActive) counts.active += 1;
+      const status = contractStatusOf(contract);
+      if (status === "Active") counts.active += 1;
+      else if (status === "Drop Requested") counts.dropRequested += 1;
       else counts.inactive += 1;
       if (isContractEndingSoon(contract, today)) counts.endingSoon += 1;
       if (isContractEnded(contract, today)) counts.ended += 1;
       return counts;
-    }, { active: 0, inactive: 0, endingSoon: 0, ended: 0 });
+    }, { active: 0, inactive: 0, dropRequested: 0, endingSoon: 0, ended: 0 });
   }, [contracts.data?.data]);
   const visibleContracts = useMemo(() => (contracts.data?.data ?? []).filter((contract) => {
     if (!contractSummaryFilter) return true;
-    if (contractSummaryFilter === "active") return Boolean(contract.isActive);
-    if (contractSummaryFilter === "inactive") return !contract.isActive;
+    if (contractSummaryFilter === "active") return contractStatusOf(contract) === "Active";
+    if (contractSummaryFilter === "inactive") return contractStatusOf(contract) === "Inactive";
+    if (contractSummaryFilter === "dropRequested") return contractStatusOf(contract) === "Drop Requested";
     if (contractSummaryFilter === "endingSoon") return isContractEndingSoon(contract);
     return isContractEnded(contract);
   }), [contracts.data?.data, contractSummaryFilter]);
@@ -776,12 +787,12 @@ export function DashboardPage({ view }: DashboardPageProps) {
     { field: "startDate", headerName: "Start Date", width: 140, valueFormatter: formatDate },
     { field: "endDate", headerName: "End Date", width: 140, valueFormatter: formatDate },
     {
-      field: "isActive",
+      field: "status",
       headerName: "Status",
-      width: 120,
-      renderCell: ({ value }) => {
-        const isActive = Boolean(value);
-        return <span className={`status-badge ${isActive ? "active" : "inactive"}`}>{isActive ? "Active" : "Inactive"}</span>;
+      width: 150,
+      renderCell: ({ row }) => {
+        const status = contractStatusOf(row);
+        return <span className={`status-badge ${contractStatusClass(status)}`}>{status}</span>;
       }
     },
     {
@@ -1356,7 +1367,8 @@ export function DashboardPage({ view }: DashboardPageProps) {
         cFile: contractForm.cFile.trim(),
         contractFile: contractForm.contractFile ?? undefined,
         notes: contractForm.notes,
-        isActive: contractForm.isActive
+        isActive: contractForm.status !== "Inactive",
+        status: contractForm.status
       };
 
       if (contractFormMode === "edit" && editingContractId !== null) {
@@ -1749,20 +1761,20 @@ export function DashboardPage({ view }: DashboardPageProps) {
     }
   }
 
-  async function updateSelectedContractStatus(isActive: boolean) {
+  async function updateSelectedContractStatus(status: ContractStatusName) {
     if (!selectedContracts.length) return;
     setContractError("");
     setIsUpdatingContractStatus(true);
     try {
       await api.patch("/reports/contracts/bulk-status", {
         ids: selectedContracts.map((contract) => contract.id),
-        isActive
+        status
       });
       await contracts.refetch();
       setSelectedContracts([]);
       setContractGridKey((current) => current + 1);
     } catch (error) {
-      setContractError(companyApiError(error) ?? `Unable to ${isActive ? "activate" : "deactivate"} selected contracts.`);
+      setContractError(companyApiError(error) ?? `Unable to set the selected contracts to ${status}.`);
     } finally {
       setIsUpdatingContractStatus(false);
     }
@@ -2205,6 +2217,7 @@ export function DashboardPage({ view }: DashboardPageProps) {
             <div className="contract-kpi-statuses" aria-label="Contract status totals">
               <button type="button" className="dashboard-contract-status active" onClick={(event) => { event.stopPropagation(); navigate("/contracts?filter=active"); }}><b>{contracts.isLoading ? "..." : contractStatusCounts.active}</b><span>Active</span></button>
               <button type="button" className="dashboard-contract-status inactive" onClick={(event) => { event.stopPropagation(); navigate("/contracts?filter=inactive"); }}><b>{contracts.isLoading ? "..." : contractStatusCounts.inactive}</b><span>Inactive</span></button>
+              <button type="button" className="dashboard-contract-status drop-requested" onClick={(event) => { event.stopPropagation(); navigate("/contracts?filter=dropRequested"); }}><b>{contracts.isLoading ? "..." : contractStatusCounts.dropRequested}</b><span>Drop Requested</span></button>
               <button type="button" className="dashboard-contract-status ending-soon" onClick={(event) => { event.stopPropagation(); navigate("/contracts?filter=endingSoon"); }}><b>{contracts.isLoading ? "..." : contractStatusCounts.endingSoon}</b><span>Ending Soon</span></button>
               <button type="button" className="dashboard-contract-status ended" onClick={(event) => { event.stopPropagation(); navigate("/contracts?filter=ended"); }}><b>{contracts.isLoading ? "..." : contractStatusCounts.ended}</b><span>Ended</span></button>
             </div>
@@ -2532,6 +2545,7 @@ export function DashboardPage({ view }: DashboardPageProps) {
           <div className="contract-summary-statuses" aria-label="Contract status totals">
             <button type="button" className={`contract-summary-status active${contractSummaryFilter === "active" ? " selected" : ""}`} onClick={() => { setContractSummaryFilter("active"); setSelectedContracts([]); }} aria-pressed={contractSummaryFilter === "active"}><span>Active</span><b>{contracts.isLoading ? "..." : contractStatusCounts.active}</b></button>
             <button type="button" className={`contract-summary-status inactive${contractSummaryFilter === "inactive" ? " selected" : ""}`} onClick={() => { setContractSummaryFilter("inactive"); setSelectedContracts([]); }} aria-pressed={contractSummaryFilter === "inactive"}><span>Inactive</span><b>{contracts.isLoading ? "..." : contractStatusCounts.inactive}</b></button>
+            <button type="button" className={`contract-summary-status drop-requested${contractSummaryFilter === "dropRequested" ? " selected" : ""}`} onClick={() => { setContractSummaryFilter("dropRequested"); setSelectedContracts([]); }} aria-pressed={contractSummaryFilter === "dropRequested"}><span>Drop Requested</span><b>{contracts.isLoading ? "..." : contractStatusCounts.dropRequested}</b></button>
             <button type="button" className={`contract-summary-status ending-soon${contractSummaryFilter === "endingSoon" ? " selected" : ""}`} onClick={() => { setContractSummaryFilter("endingSoon"); setSelectedContracts([]); }} aria-pressed={contractSummaryFilter === "endingSoon"}><span>Ending Soon</span><b>{contracts.isLoading ? "..." : contractStatusCounts.endingSoon}</b></button>
             <button type="button" className={`contract-summary-status ended${contractSummaryFilter === "ended" ? " selected" : ""}`} onClick={() => { setContractSummaryFilter("ended"); setSelectedContracts([]); }} aria-pressed={contractSummaryFilter === "ended"}><span>Ended</span><b>{contracts.isLoading ? "..." : contractStatusCounts.ended}</b></button>
           </div>
@@ -2545,8 +2559,9 @@ export function DashboardPage({ view }: DashboardPageProps) {
             <div className="panel-title-actions">
               {selectedContracts.length ? (
                 <>
-                  <Button variant="outlined" color="success" startIcon={<Power size={16} />} onClick={() => void updateSelectedContractStatus(true)} disabled={isUpdatingContractStatus}>Activate</Button>
-                  <Button variant="outlined" color="warning" startIcon={<Power size={16} />} onClick={() => void updateSelectedContractStatus(false)} disabled={isUpdatingContractStatus}>Deactivate</Button>
+                  <Button variant="outlined" color="success" startIcon={<Power size={16} />} onClick={() => void updateSelectedContractStatus("Active")} disabled={isUpdatingContractStatus}>Activate</Button>
+                  <Button variant="outlined" color="warning" startIcon={<Power size={16} />} onClick={() => void updateSelectedContractStatus("Inactive")} disabled={isUpdatingContractStatus}>Deactivate</Button>
+                  <Button variant="outlined" color="secondary" onClick={() => void updateSelectedContractStatus("Drop Requested")} disabled={isUpdatingContractStatus}>Drop Requested</Button>
                 </>
               ) : null}
               <Button variant="contained" onClick={() => void openCreateContract()}>Add New Contract</Button>
@@ -3255,7 +3270,10 @@ export function DashboardPage({ view }: DashboardPageProps) {
                 <span>{displayedContractFileName || "No file selected"}</span>
               </Tooltip>
             </div>
-            <FormControlLabel control={<Checkbox checked={contractForm.isActive} onChange={(event) => updateContractForm("isActive", event.target.checked)} />} label="Active" />
+            <TextField select size="small" label="Status" value={contractForm.status} sx={{ minWidth: 180 }}
+              onChange={(event) => updateContractForm("status", event.target.value as ContractStatusName)}>
+              {CONTRACT_STATUS_OPTIONS.map((option) => <MenuItem key={option} value={option}>{option}</MenuItem>)}
+            </TextField>
           </div>
           {contractFormMode === "create" && contractCompanyId ? (
             <section className="contract-meter-picker">
@@ -3331,8 +3349,8 @@ export function DashboardPage({ view }: DashboardPageProps) {
                       {viewedContract.companyName ?? viewedCompany?.companyName ?? "Company"}
                     </button>
                     <span> &gt; Contract</span>
-                    <span className={`status-badge company-header-status ${viewedContract.isActive ? "active" : "inactive"}`}>
-                      {viewedContract.isActive ? "Active" : "Inactive"}
+                    <span className={`status-badge company-header-status ${contractStatusClass(contractStatusOf(viewedContract))}`}>
+                      {contractStatusOf(viewedContract)}
                     </span>
                   </p>
                 </div>
@@ -4379,7 +4397,21 @@ function MeterSelect({ label, value, options, onChange, disabled = false, placeh
   );
 }
 
+type ContractStatusName = "Active" | "Inactive" | "Drop Requested";
+const CONTRACT_STATUS_OPTIONS: ContractStatusName[] = ["Active", "Inactive", "Drop Requested"];
+
+function contractStatusOf(contract: Pick<ContractRow, "status" | "isActive" | "dropRequested">): ContractStatusName {
+  if (contract.status) return contract.status;
+  if (contract.isActive === false) return "Inactive";
+  return contract.dropRequested ? "Drop Requested" : "Active";
+}
+
+function contractStatusClass(status: ContractStatusName) {
+  return status === "Active" ? "active" : status === "Inactive" ? "inactive" : "drop-requested";
+}
+
 interface ContractForm {
+  status: ContractStatusName;
   companyId: number;
   brokerId: number;
   supplierId: number;
@@ -4421,6 +4453,7 @@ function emptyContractForm(): ContractForm {
     cFile: "",
     contractFile: null,
     notes: "",
+    status: "Active",
     isActive: true
   };
 }
@@ -4442,6 +4475,7 @@ function contractToForm(contract: ContractRow): ContractForm {
     cFile: contract.cFile ?? "",
     contractFile: null,
     notes: contract.notes ?? "",
+    status: contractStatusOf(contract),
     isActive: Boolean(contract.isActive)
   };
 }
@@ -5298,6 +5332,8 @@ interface ContractRow {
   months?: string | number | null;
   cFile?: string | null;
   isActive?: boolean;
+  dropRequested?: boolean;
+  status?: ContractStatusName;
   createdAt?: string;
   updatedAt?: string;
   onDate?: string | null;
