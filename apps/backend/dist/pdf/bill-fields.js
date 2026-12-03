@@ -1,6 +1,8 @@
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { extractLatestMonthlyUsage } from './monthly-usage.js';
 import { extractBillDetails } from './bill-details.js';
+import { extractBillType } from './bill-type.js';
+import { extractLatestTemperature } from './temperature.js';
 const NUMBER = '(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?';
 const UNIT = '(?:kWh|MWh|therms?|CCF|MCF|m³|m3|gallons?)';
 const asNumber = text => Number(text.replaceAll(',', ''));
@@ -104,6 +106,18 @@ export function extractBillFields(rows) {
     Object.assign(bill, details.fields);
     Object.assign(sources, details.sources);
     issues.push(...details.issues);
+    const billType = extractBillType(rows);
+    bill.billType = billType.value;
+    if (billType.source)
+        sources.billType = billType.source;
+    if (billType.issue)
+        issues.push(billType.issue);
+    const temperature = extractLatestTemperature(rows);
+    bill.temperature = temperature.value;
+    if (temperature.source)
+        sources.temperature = temperature.source;
+    if (temperature.issue)
+        issues.push(temperature.issue);
     return { bill, extraction: { status: issues.length ? 'needs_review' : 'complete', method: 'label-and-position-rules', sources, issues } };
 }
 // PDF content streams need not follow visual order. Rebuild rows from coordinates.

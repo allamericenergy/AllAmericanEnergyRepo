@@ -1,8 +1,9 @@
 import bcrypt from "bcryptjs";
 import { PrismaClient } from "@prisma/client";
+import { env } from "../src/config/env.js";
 import { allPermissions, permissionMatrix, type Role } from "../src/security/permissions.js";
 
-const prisma = new PrismaClient();
+const prisma = new PrismaClient({ datasourceUrl: env.DATABASE_URL });
 
 const rolePriority: Record<Role, number> = {
   superadmin: 0,
@@ -64,16 +65,22 @@ async function main() {
     }
   });
 
-  const email = process.env.SUPERADMIN_EMAIL ?? "superadmin@allamericanenergy.local";
+  const email = process.env.SUPERADMIN_EMAIL ?? "superadmin@allamerican.energy";
+  const legacyEmail = "superadmin@allamericanenergy.local";
   const password = process.env.SUPERADMIN_PASSWORD ?? "ChangeMe123!";
   const passwordHash = await bcrypt.hash(password, 12);
 
-  const superadmin = await prisma.user.upsert({
-    where: { email },
-    update: { passwordHash, status: "active", role: "superadmin", orgId: org.id, emailVerified: true },
-    create: {
+  const currentSuperadmin = await prisma.user.findUnique({ where: { email } });
+  const legacySuperadmin = currentSuperadmin ? null : await prisma.user.findUnique({ where: { email: legacyEmail } });
+  const superadmin = currentSuperadmin || legacySuperadmin
+    ? await prisma.user.update({
+      where: { id: (currentSuperadmin ?? legacySuperadmin)!.id },
+      data: { email, username: email, passwordHash, status: "active", role: "superadmin", orgId: org.id, emailVerified: true }
+    })
+    : await prisma.user.create({
+      data: {
       email,
-      username: "superadmin",
+      username: email,
       passwordHash,
       firstName: "System",
       lastName: "Admin",
@@ -81,8 +88,8 @@ async function main() {
       status: "active",
       emailVerified: true,
       orgId: org.id
-    }
-  });
+      }
+    });
 
   await seedPermissions();
   const superadminRole = await seedRole("superadmin", org.id);

@@ -61,13 +61,13 @@ interface DemoTask {
 
 export const demoUser: AuthPrincipal = {
   id: "demo-superadmin",
-  email: "superadmin@allamericanenergy.local",
+  email: "superadmin@allamerican.energy",
   role: "superadmin",
   orgId: "demo-org"
 };
 
 export const demoCredentials = {
-  email: "superadmin@allamericanenergy.local",
+  email: "superadmin@allamerican.energy",
   password: "ChangeMe123!"
 };
 

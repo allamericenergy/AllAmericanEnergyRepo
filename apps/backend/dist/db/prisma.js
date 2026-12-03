@@ -1,2 +1,3 @@
 import { PrismaClient } from "@prisma/client";
-export const prisma = new PrismaClient();
+import { env } from "../config/env.js";
+export const prisma = new PrismaClient({ datasourceUrl: env.DATABASE_URL });

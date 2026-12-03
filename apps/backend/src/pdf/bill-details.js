@@ -132,10 +132,16 @@ export function extractBillDetails(rows) {
     match = text.match(new RegExp(`\\b(?:Service\\s+from|Bill\\s+Period)\\s*:?\\s*(${DATE})\\s*(?:-|–|to)\\s*(${DATE})`, 'i'));
     if (match) {
       const from = billDate(match[1]), to = billDate(match[2]);
-      if (from && to && from <= to) add('servicePeriod', { from, to }, row);
+      if (from && to && from <= to) {
+        add('servicePeriod', { from, to }, row);
+        const calculatedDays = Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000);
+        if (calculatedDays >= 0) add('days', calculatedDays, row, { method: 'service-period-date-difference' });
+      }
     }
-    match = text.match(/\b(\d+)\s+Days\b|\bDays\s*:\s*(\d+)/i);
-    if (match) add('days', Number(match[1] ?? match[2]), row);
+    // Accept a dedicated cell/parenthetical value or an explicit Days label.
+    // This excludes prose such as "less than 25 days" and payment notices.
+    match = text.match(/(?:^|[\t(])\s*(\d+)\s+Days\b|\bDays\s*:\s*(\d+)/i);
+    if (match) add('days', Number(match[1] ?? match[2]), row, {}, 2);
     match = text.match(new RegExp(`\\bCurrent\\s+Usage\\s*[:=]\\s*(${NUM})(?=\\s|$)`, 'i'));
     if (match) add('currentUsage', numeric(match[1]), row);
     match = text.match(new RegExp(`\\b(?:This\\s+month\\s+you\\s+used|Billed\\s+Usage)\\s*[:=]?\\s*(${NUM})\\s*(CCF|kWh|therms?)\\b`, 'i'));

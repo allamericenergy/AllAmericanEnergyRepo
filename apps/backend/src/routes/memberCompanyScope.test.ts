@@ -8,10 +8,11 @@ import { reportsRoutes } from "./reports.routes.js";
 import { companyMemberAssignments, memberCompanyScope } from "../services/memberCompanyScope.js";
 
 vi.mock("../db/prisma.js", () => ({ prisma: {
-  user: { findFirst: vi.fn(), create: vi.fn(), findUnique: vi.fn(), count: vi.fn(), findMany: vi.fn() },
+  user: { findFirst: vi.fn(), create: vi.fn(), update: vi.fn(), findUnique: vi.fn(), count: vi.fn(), findMany: vi.fn() },
   note: { findFirst: vi.fn(), findMany: vi.fn() },
   $queryRaw: vi.fn(),
-  $queryRawUnsafe: vi.fn()
+  $queryRawUnsafe: vi.fn(),
+  $executeRawUnsafe: vi.fn()
 } }));
 vi.mock("../services/emailService.js", () => ({ emailService: { verifyConfiguration: vi.fn(), sendMemberWelcome: vi.fn() } }));
 vi.mock("../middleware/authenticate.js", () => ({
@@ -47,6 +48,7 @@ beforeEach(() => {
     return Promise.resolve(result) as ReturnType<typeof prisma.$queryRaw>;
   });
   vi.mocked(prisma.$queryRawUnsafe).mockResolvedValue([]);
+  vi.mocked(prisma.$executeRawUnsafe).mockResolvedValue(0);
 });
 
 describe("member company visibility", () => {
@@ -199,6 +201,25 @@ describe("member credentials", () => {
     vi.mocked(prisma.user.findMany).mockResolvedValue([{ id: "new-member", company: null, role: "member", status: "active", mustChangePassword: false, temporaryPasswordEncrypted: encryptMemberPassword("TemporaryPass123!") }] as never);
     const response = await request(app).get("/reports/members").set("x-test-role", "superadmin");
     expect(response.body.data[0].password).toBeNull();
+  });
+
+  it("migrates an existing member login ID to the organization domain", async () => {
+    vi.mocked(prisma.user.findMany).mockResolvedValue([{
+      id: "existing-member", company: null, role: "member", status: "active",
+      username: "existing.member@allamericanenergy.com", mustChangePassword: false,
+      temporaryPasswordEncrypted: null
+    }] as never);
+    vi.mocked(prisma.user.findFirst).mockResolvedValue(null);
+    vi.mocked(prisma.user.update).mockResolvedValue({ id: "existing-member" } as never);
+
+    const response = await request(app).get("/reports/members").set("x-test-role", "superadmin");
+
+    expect(response.status).toBe(200);
+    expect(response.body.data[0].loginEmail).toBe("existing.member@allamerican.energy");
+    expect(prisma.user.update).toHaveBeenCalledWith({
+      where: { id: "existing-member" },
+      data: { username: "existing.member@allamerican.energy" }
+    });
   });
 
   it("creates members without SMTP configuration or sending email", async () => {

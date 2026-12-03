@@ -168,6 +168,50 @@ export async function uploadSharePointFile(folderId, file) {
     }
     return data;
 }
+/** Subfolder of a folder by name (case and spaces ignored), created when missing. */
+async function ensureChildFolder(accessToken, parentFolderId, folderName) {
+    const normalize = (name) => name.replace(/\s+/g, "").toLowerCase();
+    const find = async () => (await listFolderChildren(accessToken, parentFolderId, 4))
+        .find((node) => node.type === "folder" && normalize(node.name) === normalize(folderName))?.id;
+    const existing = await find();
+    if (existing)
+        return existing;
+    const response = await fetch(`https://graph.microsoft.com/v1.0/sites/${env.SHAREPOINT_SITE_ID}/drives/${env.SHAREPOINT_DRIVE_ID}/items/${encodeURIComponent(parentFolderId)}/children`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ name: folderName, folder: {}, "@microsoft.graph.conflictBehavior": "fail" })
+    });
+    const data = (await response.json());
+    if (response.ok && data.id)
+        return data.id;
+    // Another upload may have created the folder after the lookup.
+    if (response.status === 409) {
+        const created = await find();
+        if (created)
+            return created;
+    }
+    throw new Error(data.error?.message ?? `Unable to create SharePoint folder "${folderName}".`);
+}
+/**
+ * Uploads a utility bill PDF to the company's UtilityBills/<productFolder>
+ * folder, creating UtilityBills and the product folder when they are missing.
+ * A file with the same name in that folder is replaced.
+ */
+export async function uploadUtilityBillFile(folderIds, productFolder, file) {
+    if (!isSharePointConfigured())
+        throw new Error("SharePoint is not configured.");
+    const accessToken = await getGraphAccessToken();
+    let billsFolderId = folderIds.utilityBillsFolderId?.trim() || "";
+    if (!billsFolderId) {
+        const companyFolderId = folderIds.companyFolderId?.trim();
+        if (!companyFolderId)
+            throw new Error("This company does not have a SharePoint folder.");
+        billsFolderId = await ensureChildFolder(accessToken, companyFolderId, "UtilityBills");
+    }
+    const targetFolderId = productFolder ? await ensureChildFolder(accessToken, billsFolderId, productFolder) : billsFolderId;
+    const uploaded = await uploadSharePointFile(targetFolderId, file);
+    return { ...uploaded, folder: ["UtilityBills", productFolder].filter(Boolean).join("/") };
+}
 export async function addAccountReportsFolders(companies) {
     if (!isSharePointConfigured())
         throw new Error("SharePoint is not configured.");

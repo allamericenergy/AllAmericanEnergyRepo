@@ -1,4 +1,5 @@
 import { masterAccountNumberRoutes } from "./masterAccountNumber.routes.js";
+import { recordDeletionRoutes } from "./recordDeletion.routes.js";
 import { meterDuplicatesRoutes } from "./meterDuplicates.routes.js";
 import { deleteUtility } from "../services/deleteUtility.js";
 import { deleteCompanies } from "../services/deleteCompanies.js";
@@ -11,6 +12,7 @@ import { authenticate } from "../middleware/authenticate.js";
 import { authorize } from "../middleware/authorize.js";
 import { scopedOrgId } from "../middleware/tenant.js";
 import { prisma } from "../db/prisma.js";
+import { CONTRACT_STATUSES, contractStatusSql, setDropRequested, statusFlags } from "../services/contractStatus.js";
 import { env } from "../config/env.js";
 import { demoAuditLogs, demoDeals } from "../demo/demoData.js";
 import { addAccountReportsFolders, createCompanySharePointFolders, ensureContractsFolder, getSharePointFileContent, listCompanySharePointDocuments, uploadSharePointFile } from "../services/sharepointFolders.js";
@@ -20,6 +22,7 @@ import { companyMemberAssignments, memberCompanyFilter, memberCompanyScope } fro
 export const reportsRoutes = Router();
 const TAGGABLE_TEAM_ROLES = ["superadmin", "admin", "member", "user"];
 reportsRoutes.use(authenticate);
+reportsRoutes.use(recordDeletionRoutes);
 reportsRoutes.use("/meters/check-duplicate", meterDuplicatesRoutes);
 reportsRoutes.use("/master-account-numbers", masterAccountNumberRoutes);
 reportsRoutes.get("/pipeline", authorize("report:read"), async (req, res, next) => {
@@ -368,6 +371,10 @@ function registerLegacyOrganizationRoutes(path, tableName, singularName, checkDu
     });
     reportsRoutes.post(path, authorize("org:administer"), async (req, res, next) => {
         try {
+            if (tableName === "tbl_Status")
+                req.body = z.object({ Status: z.string().trim().min(1, "Status is required") }).parse(req.body);
+            if (tableName === "tbl_CompanyStatus")
+                req.body = z.object({ Status: z.string().trim().min(1, "Status is required").max(100) }).parse(req.body);
             const columns = await legacyTableColumns(tableName);
             const missingSchemaColumn = requiredOnCreate.find((requiredName) => !columns.some((column) => column.name.toLowerCase() === requiredName.toLowerCase()));
             if (missingSchemaColumn) {
@@ -400,12 +407,21 @@ function registerLegacyOrganizationRoutes(path, tableName, singularName, checkDu
     });
     reportsRoutes.patch(`${path}/:id`, authorize("org:administer"), async (req, res, next) => {
         try {
+            if (tableName === "tbl_Status")
+                req.body = z.object({ Status: z.string().trim().min(1, "Status is required") }).parse(req.body);
+            if (tableName === "tbl_CompanyStatus")
+                req.body = z.object({ Status: z.string().trim().min(1, "Status is required").max(100) }).parse(req.body);
             const columns = await legacyTableColumns(tableName);
             const primaryKey = columns.find((column) => column.primaryKey) ?? columns.find((column) => column.name.toLowerCase() === "id");
             if (!primaryKey)
                 return res.status(409).json({ error: `${tableName} needs a primary key to edit records` });
             const id = legacyValue(primaryKey, req.params.id);
             const values = writableLegacyValues(columns, req.body, false, singularName);
+            if (tableName === "tbl_CompanyStatus") {
+                const existing = await prisma.$queryRaw `SELECT [id] FROM dbo.tbl_CompanyStatus WHERE [Status] = ${req.body.Status} AND [id] <> ${Number(id)}`;
+                if (existing.length)
+                    return res.status(409).json({ error: "Company Status already exists" });
+            }
             const assignments = values.map(({ column, value }) => Prisma.sql `${sqlIdentifier(column.name)} = ${value}`);
             const rows = await prisma.$queryRaw(Prisma.sql `
         UPDATE ${table}
@@ -428,6 +444,11 @@ function registerLegacyOrganizationRoutes(path, tableName, singularName, checkDu
             if (!primaryKey)
                 return res.status(409).json({ error: `${tableName} needs a primary key to delete records` });
             const id = legacyValue(primaryKey, req.params.id);
+            if (tableName === "tbl_CompanyStatus") {
+                const used = await prisma.$queryRaw `SELECT TOP (1) [id] FROM dbo.tblCompany WHERE [CompanyStatusId] = ${Number(id)}`;
+                if (used.length)
+                    return res.status(409).json({ error: "This status is assigned to a company. Change the company's status before deleting it." });
+            }
             const deleted = tableName === "tbl_Utility"
                 ? await deleteUtility(z.coerce.number().int().positive().parse(req.params.id))
                 : await prisma.$executeRaw(Prisma.sql `
@@ -451,6 +472,24 @@ registerLegacyOrganizationRoutes("/products", "tbl_Product", "Product", true);
 registerLegacyOrganizationRoutes("/utilities", "tbl_Utility", "Utility", true);
 registerLegacyOrganizationRoutes("/swings", "tbl_Swing", "Swing", true);
 registerLegacyOrganizationRoutes("/types", "tbl_Type", "Type", true);
+registerLegacyOrganizationRoutes("/meter-statuses", "tbl_Status", "Meter Status", true, ["Status"]);
+registerLegacyOrganizationRoutes("/company-statuses", "tbl_CompanyStatus", "Company Status", true, ["Status"]);
+reportsRoutes.get("/company-status-lookups", authorize("report:read"), async (_req, res, next) => {
+    try {
+        const data = await prisma.$queryRaw `SELECT [id], [Status] AS name FROM dbo.tbl_CompanyStatus ORDER BY [Status]`;
+        return res.json({ data });
+    }
+    catch (error) {
+        return next(error);
+    }
+});
+async function validateCompanyStatus(id) {
+    if (id == null)
+        return;
+    const rows = await prisma.$queryRaw `SELECT [id] FROM dbo.tbl_CompanyStatus WHERE [id] = ${id}`;
+    if (!rows.length)
+        throw Object.assign(new Error("Company Status not found"), { statusCode: 400 });
+}
 const utilityMeterValueSizeSchema = z.object({
     utilityId: z.coerce.number().int().positive("Utility is required"),
     size: z.coerce.number().int().min(0, "Size cannot be negative").max(1000, "Size cannot exceed 1,000")
@@ -654,11 +693,14 @@ reportsRoutes.get("/tbl-companies", authorize("report:read"), async (req, res, n
         company.[ContractFolderID] AS contractFolderId,
         company.[UtilityBillsFolderID] AS utilityBillsFolderId,
         company.[isDeleted] AS isDeleted,
+        company.[CompanyStatusId] AS companyStatusId,
+        companyStatus.[Status] AS companyStatus,
         company.[isActive] AS isActive,
         company.[createdAt] AS createdAt,
         company.[updatedAt] AS updatedAt
       FROM dbo.tblCompany company
       LEFT JOIN dbo.tblCompany parent ON parent.[id] = company.[ParentCompanyID]
+      LEFT JOIN dbo.tbl_CompanyStatus companyStatus ON companyStatus.[id] = company.[CompanyStatusId]
       ${whereClause}
       ORDER BY COALESCE(company.[ParentCompanyID], company.[id]),
         CASE WHEN company.[ParentCompanyID] IS NULL THEN 0 ELSE 1 END,
@@ -715,6 +757,44 @@ reportsRoutes.get("/sharepoint-files/:itemId/content", authorize("report:read"),
         res.setHeader("Content-Type", file.contentType);
         res.setHeader("Content-Disposition", "inline");
         return res.send(file.buffer);
+    }
+    catch (error) {
+        return next(error);
+    }
+});
+reportsRoutes.post("/member-bills", authorize("report:read"), async (req, res, next) => {
+    try {
+        if (req.user?.role !== "member")
+            return res.status(403).json({ error: "Only members can upload bills from the member dashboard." });
+        const input = z.object({
+            companyId: z.coerce.number().int().positive(),
+            file: z.object({
+                name: z.string().trim().min(1).max(255),
+                contentType: z.string().trim().max(200).optional(),
+                contentBase64: z.string().min(1)
+            })
+        }).parse(req.body);
+        if (!input.file.name.toLowerCase().endsWith(".pdf") || (input.file.contentType && input.file.contentType !== "application/pdf")) {
+            return res.status(415).json({ error: "Only PDF bill files are accepted." });
+        }
+        const fileBuffer = Buffer.from(input.file.contentBase64, "base64");
+        if (!fileBuffer.subarray(0, 5).equals(Buffer.from("%PDF-"))) {
+            return res.status(415).json({ error: "The selected file is not a valid PDF." });
+        }
+        if (fileBuffer.length > 15 * 1024 * 1024) {
+            return res.status(413).json({ error: "Bill file must be 15 MB or smaller." });
+        }
+        const scope = await memberCompanyScope(req.user);
+        if (scope === null || !scope.includes(input.companyId))
+            return res.status(404).json({ error: "Company not found." });
+        const company = await findTblCompanyById(input.companyId);
+        if (!company)
+            return res.status(404).json({ error: "Company not found." });
+        const folderId = typeof company.utilityBillsFolderId === "string" ? company.utilityBillsFolderId.trim() : "";
+        if (!folderId)
+            return res.status(409).json({ error: "This company does not have a SharePoint Bills folder." });
+        const uploaded = await uploadSharePointFile(folderId, input.file);
+        return res.status(201).json({ data: uploaded });
     }
     catch (error) {
         return next(error);
@@ -1001,12 +1081,11 @@ async function saveMemberNote(memberId, content, user) {
         data: { orgId: user.orgId, userId: user.id, relatedType: "member", relatedId: memberId, content: sanitizedContent }
     });
 }
-async function uniqueMemberLoginEmail(firstName, lastName) {
-    const name = `${firstName}.${lastName}`.toLowerCase().replace(/[^a-z0-9.]/g, "").replace(/^\.+|\.+$/g, "") || "member";
+async function uniqueLoginEmailFromName(name, excludeUserId) {
     for (let suffix = 0; suffix < 1000; suffix += 1) {
         const candidate = `${name}${suffix || ""}@allamerican.energy`;
         const exists = await prisma.user.findFirst({
-            where: { OR: [{ email: candidate }, { username: candidate }] },
+            where: { ...(excludeUserId ? { id: { not: excludeUserId } } : {}), OR: [{ email: candidate }, { username: candidate }] },
             select: { id: true }
         });
         if (!exists)
@@ -1014,7 +1093,24 @@ async function uniqueMemberLoginEmail(firstName, lastName) {
     }
     return `${name}.${Date.now()}@allamerican.energy`;
 }
+async function uniqueMemberLoginEmail(firstName, lastName) {
+    const name = `${firstName}.${lastName}`.toLowerCase().replace(/[^a-z0-9.]/g, "").replace(/^\.+|\.+$/g, "") || "member";
+    return uniqueLoginEmailFromName(name);
+}
+async function migrateLegacyMemberLoginEmails(rows) {
+    const legacyDomain = "@allamericanenergy.com";
+    for (const row of rows) {
+        const username = row.username?.trim().toLowerCase();
+        if (!username?.endsWith(legacyDomain))
+            continue;
+        const name = username.slice(0, -legacyDomain.length).replace(/[^a-z0-9.]/g, "").replace(/^\.+|\.+$/g, "") || "member";
+        const loginEmail = await uniqueLoginEmailFromName(name, row.id);
+        await prisma.user.update({ where: { id: row.id }, data: { username: loginEmail } });
+        row.username = loginEmail;
+    }
+}
 async function findTblContractById(id) {
+    const st = await contractStatusSql();
     const rows = await prisma.$queryRaw `
     SELECT TOP (1)
       c.[id] AS id,
@@ -1034,7 +1130,9 @@ async function findTblContractById(id) {
       c.[End Date] AS endDate,
       c.[Months] AS months,
       c.[cFile] AS cFile,
-      c.[isActive] AS isActive,
+      ${st.isActive} AS isActive,
+      ${st.dropRequested} AS dropRequested,
+      ${st.status} AS status,
       c.[createdAt] AS createdAt,
       c.[updatedAt] AS updatedAt,
       c.[OnDate] AS onDate
@@ -1111,6 +1209,7 @@ reportsRoutes.get("/members", authorize("report:read"), async (req, res, next) =
                 }
             })
         ]);
+        await migrateLegacyMemberLoginEmails(rows);
         const companyIds = [...new Set(rows
                 .map((row) => row.company?.trim() ?? "")
                 .filter((value) => /^\d+$/.test(value))
@@ -1303,11 +1402,14 @@ async function findTblCompanyById(id) {
       company.[CompanyFolderID] AS companyFolderId,
       company.[ContractFolderID] AS contractFolderId,
       company.[UtilityBillsFolderID] AS utilityBillsFolderId,
+      company.[CompanyStatusId] AS companyStatusId,
+      companyStatus.[Status] AS companyStatus,
       company.[isActive] AS isActive,
       company.[createdAt] AS createdAt,
       company.[updatedAt] AS updatedAt
     FROM dbo.tblCompany company
     LEFT JOIN dbo.tblCompany parent ON parent.[id] = company.[ParentCompanyID]
+    LEFT JOIN dbo.tbl_CompanyStatus companyStatus ON companyStatus.[id] = company.[CompanyStatusId]
     WHERE company.[id] = ${id} AND company.[isDeleted] = 0
   `;
     const company = rows[0];
@@ -1497,6 +1599,7 @@ reportsRoutes.get("/contracts", authorize("report:read"), async (req, res, next)
         const skip = z.coerce.number().int().min(0).default(0).parse(req.query.skip);
         const meterId = req.query.meterId ? z.coerce.number().int().positive().parse(req.query.meterId) : null;
         const companyId = req.query.companyId ? z.coerce.number().int().positive().parse(req.query.companyId) : null;
+        const st = await contractStatusSql();
         const scope = await memberCompanyScope(req.user);
         const whereClause = `WHERE ${memberCompanyFilter("cmc.[companyId]", scope)}${companyId ? ` AND cmc.[companyId] = ${companyId}` : ""}${meterId ? " AND cmc.[companyId] IS NOT NULL" : ""}`;
         const contractCompanyApply = `
@@ -1534,7 +1637,9 @@ reportsRoutes.get("/contracts", authorize("report:read"), async (req, res, next)
         c.[End Date] AS endDate,
         c.[Months] AS months,
         c.[cFile] AS cFile,
-        c.[isActive] AS isActive,
+        ${st.isActive.sql} AS isActive,
+        ${st.dropRequested.sql} AS dropRequested,
+        ${st.status.sql} AS status,
         c.[createdAt] AS createdAt,
         c.[updatedAt] AS updatedAt,
         c.[OnDate] AS onDate
@@ -1624,6 +1729,8 @@ reportsRoutes.get("/meters", authorize("report:read"), async (req, res, next) =>
         m.[OnSiteGeneration] AS onSiteGeneration,
         m.[CompanyID] AS companyId,
         co.[Company Name] AS companyName,
+        COALESCE(parentCo.[id], co.[id]) AS parentCompanyId,
+        COALESCE(parentCo.[Company Name], co.[Company Name]) AS parentCompanyName,
         m.[StatusId] AS statusId,
         st.[Status] AS status,
         m.[TypeId] AS typeId,
@@ -1642,6 +1749,7 @@ reportsRoutes.get("/meters", authorize("report:read"), async (req, res, next) =>
         m.[UpdatedAt] AS updatedAt
       FROM dbo.tbl_MeterList m
       LEFT JOIN dbo.tblCompany co ON m.[CompanyID] = co.[id]
+      LEFT JOIN dbo.tblCompany parentCo ON co.[ParentCompanyID] = parentCo.[id]
       LEFT JOIN dbo.tbl_Type t ON m.[TypeId] = t.[id]
       LEFT JOIN dbo.tbl_Product p ON m.[ProductId] = p.[id]
       LEFT JOIN dbo.tbl_Utility u ON m.[UtilityId] = u.[id]
@@ -1942,6 +2050,57 @@ reportsRoutes.post("/location-states", authorize("org:administer"), async (req, 
         return next(error);
     }
 });
+reportsRoutes.put("/location-states/:id", authorize("org:administer"), async (req, res, next) => {
+    try {
+        const id = z.coerce.number().int().positive().parse(req.params.id);
+        const input = locationStateSchema.parse(req.body);
+        const result = await prisma.$transaction(async (transaction) => {
+            const state = await transaction.$queryRaw `
+        SELECT [StateId] AS id FROM dbo.USStates WITH (UPDLOCK, HOLDLOCK) WHERE [StateId] = ${id}
+      `;
+            if (!state[0])
+                return { status: 404, body: { error: "State was not found" } };
+            const duplicate = await transaction.$queryRaw `
+        SELECT TOP (1) [StateId] AS id FROM dbo.USStates WITH (UPDLOCK, HOLDLOCK)
+        WHERE ([StateCode] = ${input.code} OR LOWER([StateName]) = LOWER(${input.name})) AND [StateId] <> ${id}
+      `;
+            if (duplicate[0])
+                return { status: 409, body: { error: "State name or code already exists" } };
+            await transaction.$executeRaw `
+        UPDATE dbo.USStates
+        SET [StateName] = ${input.name}, [StateCode] = ${input.code}, [Capital] = ${input.capital}
+        WHERE [StateId] = ${id}
+      `;
+            return { status: 200, body: { data: { id, ...input } } };
+        });
+        return res.status(result.status).json(result.body);
+    }
+    catch (error) {
+        return next(error);
+    }
+});
+reportsRoutes.delete("/location-states/:id", authorize("org:administer"), async (req, res, next) => {
+    try {
+        const id = z.coerce.number().int().positive().parse(req.params.id);
+        const result = await prisma.$transaction(async (transaction) => {
+            const state = await transaction.$queryRaw `
+        SELECT [StateId] AS id FROM dbo.USStates WITH (UPDLOCK, HOLDLOCK) WHERE [StateId] = ${id}
+      `;
+            if (!state[0])
+                return { status: 404, body: { error: "State was not found" } };
+            await transaction.$executeRaw `
+        DELETE z FROM dbo.ZipCodes z INNER JOIN dbo.USCities c ON c.[CityId] = z.[CityId] WHERE c.[StateId] = ${id}
+      `;
+            await transaction.$executeRaw `DELETE FROM dbo.USCities WHERE [StateId] = ${id}`;
+            await transaction.$executeRaw `DELETE FROM dbo.USStates WHERE [StateId] = ${id}`;
+            return { status: 200, body: { data: { id } } };
+        });
+        return res.status(result.status).json(result.body);
+    }
+    catch (error) {
+        return next(error);
+    }
+});
 reportsRoutes.post("/location-states/bulk", authorize("org:administer"), async (req, res, next) => {
     try {
         const rows = z.object({ rows: z.array(locationStateSchema).min(1).max(500) }).parse(req.body).rows;
@@ -2073,7 +2232,10 @@ reportsRoutes.post("/location-cities/bulk", authorize("org:administer"), async (
             for (const row of rows) {
                 const stateId = await locationStateId(transaction, row.state);
                 const city = await findOrCreateLocationCity(transaction, stateId, row.city, row.isCapital);
-                city.created ? imported += 1 : existing += 1;
+                if (city.created)
+                    imported += 1;
+                else
+                    existing += 1;
             }
             return { imported, existing };
         });
@@ -2120,6 +2282,52 @@ reportsRoutes.post("/location-zip-codes", authorize("org:administer"), async (re
       VALUES (${input.cityId}, ${input.code}, ${input.isActive}, ${new Date()})
     `;
         return res.status(201).json({ data: rows[0] });
+    }
+    catch (error) {
+        return next(error);
+    }
+});
+reportsRoutes.put("/location-zip-codes/:id", authorize("org:administer"), async (req, res, next) => {
+    try {
+        const id = z.coerce.number().int().positive().parse(req.params.id);
+        const input = locationZipSchema.parse(req.body);
+        const result = await prisma.$transaction(async (transaction) => {
+            const zip = await transaction.$queryRaw `
+        SELECT [ZipId] AS id FROM dbo.ZipCodes WITH (UPDLOCK, HOLDLOCK) WHERE [ZipId] = ${id}
+      `;
+            if (!zip[0])
+                return { status: 404, body: { error: "ZIP code was not found" } };
+            const city = await transaction.$queryRaw `
+        SELECT [CityId] AS id FROM dbo.USCities WHERE [CityId] = ${input.cityId}
+      `;
+            if (!city[0])
+                return { status: 400, body: { error: "Selected city was not found" } };
+            const duplicate = await transaction.$queryRaw `
+        SELECT TOP (1) [ZipId] AS id FROM dbo.ZipCodes WITH (UPDLOCK, HOLDLOCK)
+        WHERE [CityId] = ${input.cityId} AND [ZipCode] = ${input.code} AND [ZipId] <> ${id}
+      `;
+            if (duplicate[0])
+                return { status: 409, body: { error: "ZIP code already exists for this city" } };
+            await transaction.$executeRaw `
+        UPDATE dbo.ZipCodes
+        SET [CityId] = ${input.cityId}, [ZipCode] = ${input.code}, [IsActive] = ${input.isActive}
+        WHERE [ZipId] = ${id}
+      `;
+            return { status: 200, body: { data: { id, ...input } } };
+        });
+        return res.status(result.status).json(result.body);
+    }
+    catch (error) {
+        return next(error);
+    }
+});
+reportsRoutes.delete("/location-zip-codes/:id", authorize("org:administer"), async (req, res, next) => {
+    try {
+        const id = z.coerce.number().int().positive().parse(req.params.id);
+        const deleted = await prisma.$executeRaw `DELETE FROM dbo.ZipCodes WHERE [ZipId] = ${id}`;
+        if (!deleted)
+            return res.status(404).json({ error: "ZIP code was not found" });
+        return res.json({ data: { id } });
     }
     catch (error) {
         return next(error);
@@ -2582,6 +2790,7 @@ const tblContractBaseSchema = z.object({
     }).optional(),
     notes: z.string().max(10000).refine((value) => value.replace(/<[^>]+>/g, "").replace(/&nbsp;/gi, "").trim().length > 0, "Notes are required"),
     isActive: z.boolean().default(true),
+    status: z.enum(CONTRACT_STATUSES).optional(),
     onDate: optionalDate
 });
 const tblContractCreateSchema = tblContractBaseSchema.superRefine((input, context) => {
@@ -2673,13 +2882,15 @@ reportsRoutes.post("/contracts", authorize("company:create"), async (req, res, n
         ${input.startDate ?? null},
         ${input.endDate ?? null},
         ${uploadedFile?.name ?? input.cFile ?? null},
-        ${input.isActive},
+        ${input.status ? statusFlags(input.status).isActive : input.isActive},
         ${now},
         ${now},
         ${input.onDate ?? null}
       )
     `;
         const contractId = Number(rows[0]?.id);
+        if (input.status === "Drop Requested")
+            await setDropRequested([contractId], true);
         await upsertCompanyContractRelation(input.companyId, contractId, input.meterIds);
         await saveContractNote(contractId, input.notes, req.user);
         return res.status(201).json({ data: await findTblContractById(contractId) });
@@ -2693,14 +2904,17 @@ reportsRoutes.patch("/contracts/bulk-status", authorize("company:update"), async
         const input = z.object({
             ids: z.array(z.coerce.number().int().positive()).min(1).max(500)
                 .transform((ids) => Array.from(new Set(ids))),
-            isActive: z.boolean()
-        }).parse(req.body);
+            isActive: z.boolean().optional(),
+            status: z.enum(CONTRACT_STATUSES).optional()
+        }).refine((value) => value.status !== undefined || value.isActive !== undefined, "status is required").parse(req.body);
+        const flags = input.status ? statusFlags(input.status) : { isActive: Boolean(input.isActive), dropRequested: false };
         const updated = await prisma.$executeRaw(Prisma.sql `
       UPDATE dbo.tbl_Contract
-      SET [isActive] = ${input.isActive}, [updatedAt] = ${new Date()}
+      SET [isActive] = ${flags.isActive}, [updatedAt] = ${new Date()}
       WHERE [id] IN (${Prisma.join(input.ids)})
     `);
-        return res.json({ updated, isActive: input.isActive });
+        await setDropRequested(input.ids, flags.dropRequested);
+        return res.json({ updated, isActive: flags.isActive, status: input.status ?? (flags.isActive ? "Active" : "Inactive") });
     }
     catch (error) {
         return next(error);
@@ -2735,11 +2949,12 @@ reportsRoutes.patch("/contracts/:id", authorize("company:update"), async (req, r
         [Start Date] = ${input.startDate ?? current.startDate ?? null},
         [End Date] = ${input.endDate ?? current.endDate ?? null},
         [cFile] = ${uploadedFile?.name ?? input.cFile ?? current.cFile ?? null},
-        [isActive] = ${input.isActive ?? current.isActive},
+        [isActive] = ${input.status ? statusFlags(input.status).isActive : input.isActive ?? (Boolean(current.isActive) || Boolean(current.dropRequested))},
         [updatedAt] = ${new Date()},
         [OnDate] = ${input.onDate ?? current.onDate ?? null}
       WHERE [id] = ${id}
     `;
+        await setDropRequested([id], input.status ? statusFlags(input.status).dropRequested : input.isActive !== undefined ? false : Boolean(current.dropRequested));
         await upsertCompanyContractRelation(input.companyId, id, input.meterIds);
         await saveContractNote(id, input.notes, req.user);
         return res.json({ data: await findTblContractById(id) });
@@ -2749,6 +2964,7 @@ reportsRoutes.patch("/contracts/:id", authorize("company:update"), async (req, r
     }
 });
 const tblCompanyCreateSchema = z.object({
+    companyStatusId: z.coerce.number().int().positive().nullable().optional(),
     organizationId: z.preprocess(emptyStringToUndefined, z.coerce.number().int().positive().default(1)),
     parentCompanyId: z.preprocess(emptyParentCompanyToUndefined, z.coerce.number().int().positive().optional()),
     companyName: z.string().trim().min(1, "Company name is required"),
@@ -2766,6 +2982,7 @@ const tblCompanyCreateSchema = z.object({
     isActive: z.boolean().default(true)
 });
 const tblCompanyUpdateSchema = z.object({
+    companyStatusId: z.coerce.number().int().positive().nullable().optional(),
     parentCompanyId: z.preprocess(emptyStringToNull, z.coerce.number().int().positive().nullable().optional()),
     companyName: z.string().trim().min(1, "Company name is required"),
     legalEntityName: z.string().trim().min(1, "Legal name is required"),
@@ -2813,6 +3030,7 @@ async function saveCompanyNote(companyId, content, user) {
     await prisma.$executeRaw `UPDATE dbo.aae_notes SET [companyId] = ${companyId} WHERE [id] = ${note.id}`;
 }
 async function createTblCompany(input, user) {
+    await validateCompanyStatus(input.companyStatusId);
     if (input.parentCompanyId) {
         const parent = await findTblCompanyById(input.parentCompanyId);
         if (!parent)
@@ -2824,6 +3042,7 @@ async function createTblCompany(input, user) {
       [organizationId], [ParentCompanyID], [Company Name], [Legal Entity Name], [Mailing Address],
       [city], [state], [country], [postalCode], [email], [Phone Number],
       [Tax ID], [URL], [CompanyFolderID], [ContractFolderID], [UtilityBillsFolderID],
+      [CompanyStatusId],
       [isActive], [createdAt], [updatedAt]
     )
     OUTPUT INSERTED.[id] AS id
@@ -2832,7 +3051,7 @@ async function createTblCompany(input, user) {
       ${input.city ?? null}, ${input.state ?? null}, ${input.country ?? null}, ${input.postalCode ?? null},
       ${input.email || null}, ${input.phoneNumber ?? null}, ${input.taxId ?? null}, ${input.url || null},
       ${sharePointFolder.companyFolderId ?? null}, ${sharePointFolder.contractFolderId ?? null},
-      ${sharePointFolder.utilityBillsFolderId ?? null}, ${input.isActive}, ${new Date()}, ${new Date()}
+      ${sharePointFolder.utilityBillsFolderId ?? null}, ${input.companyStatusId ?? null}, ${input.isActive}, ${new Date()}, ${new Date()}
     )
   `;
     const id = inserted[0]?.id;
@@ -2956,6 +3175,31 @@ reportsRoutes.patch("/tbl-companies/bulk-status", authorize("company:update"), a
         return next(error);
     }
 });
+reportsRoutes.patch("/tbl-companies/bulk-company-status", authorize("company:update"), async (req, res, next) => {
+    try {
+        const input = z.object({
+            ids: z.array(z.coerce.number().int().positive()).min(1).max(500)
+                .transform((ids) => Array.from(new Set(ids))),
+            companyStatusId: z.coerce.number().int().positive()
+        }).parse(req.body);
+        const statuses = await prisma.$queryRaw `
+      SELECT [id], [Status] AS name FROM dbo.tbl_CompanyStatus WHERE [id] = ${input.companyStatusId}
+    `;
+        const status = statuses[0];
+        if (!status)
+            return res.status(400).json({ error: "Company Status not found" });
+        const isActive = status.name.trim().toLowerCase() !== "inactive";
+        const updated = await prisma.$executeRaw(Prisma.sql `
+      UPDATE dbo.tblCompany
+      SET [CompanyStatusId] = ${input.companyStatusId}, [isActive] = ${isActive}, [updatedAt] = ${new Date()}
+      WHERE [id] IN (${Prisma.join(input.ids)}) AND [isDeleted] = 0
+    `);
+        return res.json({ updated, companyStatusId: input.companyStatusId, companyStatus: status.name, isActive });
+    }
+    catch (error) {
+        return next(error);
+    }
+});
 reportsRoutes.patch("/tbl-companies/:id", authorize("company:update"), async (req, res, next) => {
     try {
         const id = z.coerce.number().int().positive().parse(req.params.id);
@@ -2972,6 +3216,7 @@ reportsRoutes.patch("/tbl-companies/:id", authorize("company:update"), async (re
             return res.json({ data: await findTblCompanyById(id) });
         }
         const input = tblCompanyUpdateSchema.parse(req.body);
+        await validateCompanyStatus(input.companyStatusId);
         if (input.parentCompanyId === id) {
             return res.status(400).json({ error: "A company cannot be its own parent" });
         }
@@ -3001,6 +3246,7 @@ reportsRoutes.patch("/tbl-companies/:id", authorize("company:update"), async (re
         [organizationId] = ${1},
         [ParentCompanyID] = ${input.parentCompanyId === undefined ? current.parentCompanyId ?? null : input.parentCompanyId},
         [Company Name] = ${input.companyName ?? current.companyName},
+        [CompanyStatusId] = ${input.companyStatusId === undefined ? current.companyStatusId ?? null : input.companyStatusId},
         [Legal Entity Name] = ${input.legalEntityName ?? current.legalEntityName ?? null},
         [Mailing Address] = ${input.mailingAddress ?? current.mailingAddress ?? null},
         [city] = ${input.city ?? current.city ?? null},

@@ -2,12 +2,12 @@ import crypto from "node:crypto";
 const now = new Date().toISOString();
 export const demoUser = {
     id: "demo-superadmin",
-    email: "superadmin@allamericanenergy.local",
+    email: "superadmin@allamerican.energy",
     role: "superadmin",
     orgId: "demo-org"
 };
 export const demoCredentials = {
-    email: "superadmin@allamericanenergy.local",
+    email: "superadmin@allamerican.energy",
     password: "ChangeMe123!"
 };
 export const demoCompanies = [

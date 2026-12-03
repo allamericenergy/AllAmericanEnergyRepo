@@ -34,6 +34,24 @@ test('matches aliases and preserves leading zeros in reference, cycle and rate',
   assert.deepEqual(fields.servicePeriod, { from: '2023-11-03', to: '2023-12-06' });
   assert.equal(fields.nextReadDate, '2024-01-08');
 });
+test('days comes from the service row and ignores explanatory prose', () => {
+  const result = extractBillDetails(rows(
+    'Service from 10/02/26 - 10/13/26\t11 Days',
+    'The rate is prorated because the billing period is less than 25 days.',
+    'Please allow up to 5 business days to post.'
+  ));
+  assert.equal(result.fields.days, 11);
+  assert.equal(result.sources.days.text, 'Service from 10/02/26 - 10/13/26\t11 Days');
+});
+test('days falls back to the difference between service dates', () => {
+  const result = extractBillDetails(rows('Service from 09/15/26 - 10/16/26'));
+  assert.equal(result.fields.days, 31);
+  assert.equal(result.sources.days.method, 'service-period-date-difference');
+});
+test('a printed service-period day count takes priority over the calculated fallback', () => {
+  const result = extractBillDetails(rows('Service from 01/01/26 - 01/31/26\t29 Days'));
+  assert.equal(result.fields.days, 29);
+});
 test('due heading and nearby date are distinguished from old payment history', () => {
   const { fields } = extractBillDetails(rows('Eversource', 'Total Amount Due', '$5,340.99', 'by 01/03/24', 'Amount Due On 12/08/23\t$4,913.53'));
   assert.deepEqual(fields.totalAmountDue, { value: 5340.99, currency: 'USD' });
