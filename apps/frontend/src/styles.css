@@ -4530,3 +4530,13 @@ nav a:hover {
 .invoice-review-header p { margin: 4px 0 0; }
 .invoice-review-actions { display: flex; gap: 8px; }
 .invoice-review-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px 14px; margin-top: 8px; }
+
+/* Organization → invoiceServiceColumns */
+.invoice-service-columns-panel { display: grid; gap: 14px; align-content: start; }
+.invoice-service-columns-selectors { display: flex; flex-wrap: wrap; gap: 12px; }
+.invoice-service-columns-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.invoice-service-columns-list {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 0 12px;
+  max-height: 52vh; overflow-y: auto; padding: 8px 12px; border: 1px solid #e2e8f0; border-radius: 8px;
+}
+.invoice-service-columns-list .MuiFormControlLabel-root { margin: 0; }

@@ -1,6 +1,7 @@
 import { MasterAccountNumberPanel, type MasterAccountNumberRow } from "./MasterAccountNumberPanel";
 import { AccountReportPage } from "./AccountReportPage";
 import { UploadColumnsPanel } from "./UploadColumnsPanel";
+import { InvoiceServiceColumnsPanel } from "./InvoiceServiceColumnsPanel";
 import { ExtractPdfDialog, hasParkedExtraction, type ExtractPdfReturnState } from "./ExtractPdfDialog";
 import {
   Button,
@@ -11,6 +12,7 @@ import {
   DialogTitle,
   FormControlLabel,
   IconButton,
+  ListSubheader,
   MenuItem,
   TextField,
   Tooltip
@@ -116,7 +118,7 @@ const meterValueSections = [
 
 type LocationSection = typeof locationSections[number]["key"];
 type MeterValueSection = typeof meterValueSections[number]["key"];
-type OrganizationSection = "account-report" | "upload-columns" | "master-account-numbers" | "organizations" | "notes" | LocationSection | MeterValueSection | typeof legacySections[number]["key"];
+type OrganizationSection = "account-report" | "upload-columns" | "invoice-service-columns" | "master-account-numbers" | "organizations" | "notes" | LocationSection | MeterValueSection | typeof legacySections[number]["key"];
 
 export function OrganizationsPage() {
   const queryClient = useQueryClient();
@@ -147,6 +149,7 @@ export function OrganizationsPage() {
   const validSections = [
     "account-report",
     "upload-columns",
+    "invoice-service-columns",
     "master-account-numbers",
     "organizations",
     "notes",
@@ -186,6 +189,7 @@ export function OrganizationsPage() {
         <button type="button" className={section === "account-report" ? "active" : ""} onClick={() => selectSection("account-report")}><CircleDollarSign size={18} /> Account Report</button>
         <button type="button" onClick={() => setExtractPdfOpen(true)}><Upload size={18} /> ExtractPDF</button>
         <button type="button" className={section === "upload-columns" ? "active" : ""} onClick={() => selectSection("upload-columns")}><Columns3 size={18} /> UploadsColumns</button>
+        <button type="button" className={section === "invoice-service-columns" ? "active" : ""} onClick={() => selectSection("invoice-service-columns")}><Columns3 size={18} /> invoiceServiceColumns</button>
         <button type="button" className={section === "organizations" ? "active" : ""} onClick={() => selectSection("organizations")}>
           <Building2 size={18} /> Organizations
         </button>
@@ -233,6 +237,8 @@ export function OrganizationsPage() {
           </section>
         ) : section === "upload-columns" ? (
           <UploadColumnsPanel />
+        ) : section === "invoice-service-columns" ? (
+          <InvoiceServiceColumnsPanel />
         ) : section === "account-report" ? (
           <AccountReportPage />
         ) : section === "master-account-numbers" ? (
@@ -1259,6 +1265,24 @@ function LegacyTablePanel({ endpoint, tableName, singularName, pluralName }: Leg
     retry: false
   });
 
+  // Invoice columns chosen per utility and product (invoiceServiceColumns page), shown in each utility's dropdown.
+  const invoiceColumnConfigs = useQuery({
+    queryKey: ["invoice-service-columns", "configured"],
+    queryFn: async () => (await api.get("/invoice-service-columns/configured")).data as {
+      data: Array<{ utilityId: number; productId: number; productName: string; columns: string[] }>;
+    },
+    enabled: endpoint === "utilities",
+    retry: false
+  });
+  const invoiceColumnsByUtility = useMemo(() => {
+    const byUtility = new Map<string, Array<{ productId: number; productName: string; columns: string[] }>>();
+    for (const config of invoiceColumnConfigs.data?.data ?? []) {
+      const key = String(config.utilityId);
+      byUtility.set(key, [...(byUtility.get(key) ?? []), config]);
+    }
+    return byUtility;
+  }, [invoiceColumnConfigs.data]);
+
   const editableColumns = records.data?.columns.filter((column) => column.editable) ?? [];
   const masterAccountSettings = useQuery({
     queryKey: ["master-account-numbers"],
@@ -1400,6 +1424,33 @@ function LegacyTablePanel({ endpoint, tableName, singularName, pluralName }: Leg
         }
       });
       dataColumns.push({
+        field: "invoiceColumns",
+        headerName: "Invoice Columns",
+        minWidth: 220,
+        sortable: false,
+        renderCell: ({ row }) => {
+          const configs = invoiceColumnsByUtility.get(String(row.id)) ?? [];
+          const total = configs.reduce((sum, config) => sum + config.columns.length, 0);
+          return (
+            <TextField
+              select
+              size="small"
+              value=""
+              onChange={() => undefined}
+              onClick={(event) => event.stopPropagation()}
+              slotProps={{ select: { displayEmpty: true, MenuProps: { slotProps: { paper: { className: "utility-rate-menu" } } } } }}
+              sx={{ minWidth: 190 }}
+            >
+              <MenuItem value="" disabled>{invoiceColumnConfigs.isLoading ? "Loading columns..." : total ? `${total} column${total === 1 ? "" : "s"}` : "No columns set"}</MenuItem>
+              {configs.flatMap((config) => [
+                <ListSubheader key={`product-${config.productId}`} sx={{ lineHeight: "32px" }}>{config.productName || `Product ${config.productId}`} ({config.columns.length})</ListSubheader>,
+                ...config.columns.map((column) => <MenuItem key={`${config.productId}-${column}`} value={`${config.productId}:${column}`}>{column.replace(/_/g, " ")}</MenuItem>)
+              ])}
+            </TextField>
+          );
+        }
+      });
+      dataColumns.push({
         field: "masterAccountNumber",
         headerName: "MasterAccount Number",
         minWidth: 220,
@@ -1426,7 +1477,7 @@ function LegacyTablePanel({ endpoint, tableName, singularName, pluralName }: Leg
         )
       }
     ];
-  }, [endpoint, records.data, singularName, utilityOptions, utilityRateEditableColumns, utilityRateUtilityColumn, utilityRates.isLoading, utilityRates.data?.primaryKey, utilityRatesByUtility]);
+  }, [endpoint, records.data, singularName, utilityOptions, utilityRateEditableColumns, utilityRateUtilityColumn, utilityRates.isLoading, utilityRates.data?.primaryKey, utilityRatesByUtility, invoiceColumnsByUtility, invoiceColumnConfigs.isLoading]);
 
   /** Opens the rate form for a utility: empty to add a rate, or filled in to edit one. */
   function openUtilityRateForm(utilityId: string, rate?: UtilityRate) {

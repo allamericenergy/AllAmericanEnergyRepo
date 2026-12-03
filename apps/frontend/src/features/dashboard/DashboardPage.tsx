@@ -16,7 +16,7 @@ import { hasMeterInputData } from "../../lib/spreadsheetRows";
 import { IntiliGrid, type GridColumn, type GridSortModel } from "@intiligrid";
 import { useAuthStore } from "../auth/authStore";
 import { InvoiceCostLineChart, type UsagePoint } from "./UsagePieChart";
-import { billCheck, formatInvoiceValue, INVOICE_SECTIONS, invoiceChangeFormat, invoiceNumber, invoiceOptionLabel, invoicePercentFormat, invoiceStatementKey, invoiceTypeForProduct, normalizeInvoiceKey, openInvoiceCompare, type MeterInvoiceRow } from "../invoices/invoiceFields";
+import { billCheck, formatInvoiceValue, INVOICE_SECTIONS, invoiceChangeFormat, invoiceNumber, invoiceOptionLabel, invoicePercentFormat, invoiceStatementKey, invoiceTypeForProduct, normalizeInvoiceKey, openInvoiceCompare, visibleInvoiceKeys, type MeterInvoiceRow } from "../invoices/invoiceFields";
 import { MembersPanel } from "../members/MembersPage";
 import type { ExtractPdfReturnState } from "../organizations/ExtractPdfDialog";
 import { isPdfFile, MeterInvoiceUploadDialog } from "./MeterInvoiceUploadDialog";
@@ -554,7 +554,9 @@ export function DashboardPage({ view }: DashboardPageProps) {
       },
       exportValue: (row) => fileName(row)
     };
-    return [fileColumn, ...Object.keys(rows[0]).filter((key) => key !== "id" && !HIDDEN_METER_INVOICE_COLUMNS.has(key.replace(/[^A-Za-z0-9]/g, "").toLowerCase())).map((key) => {
+    // Columns chosen in Organization → invoiceServiceColumns for this meter's utility and product, else the defaults.
+    const visibleKeys = visibleInvoiceKeys(Object.keys(rows[0]).filter((key) => key !== "id"), viewedMeterInvoices.data?.visibleColumns);
+    return [fileColumn, ...visibleKeys.map((key) => {
       const sample = rows.find((row) => row[key] != null && row[key] !== "")?.[key];
       const isDate = typeof sample === "string" && /^\d{4}-\d{2}-\d{2}(T|$)/.test(sample);
       const isFlag = typeof sample === "boolean";
@@ -5040,13 +5042,6 @@ function shortenFileName(fileName: string, maximumLength = 20) {
   return `${fileName.slice(0, maximumLength - 3)}...`;
 }
 
-// Meter details already shown in the meter view; compared without case, spaces, underscores or slashes.
-const HIDDEN_METER_INVOICE_COLUMNS = new Set([
-  "vendor", "utilityaccountname", "accountnumber", "servicerefpod", "namekey", "meter",
-  "city", "state", "zip", "rate", "utility", "product",
-  "invoiceid", "extractionstatus", "extractionconfidence", "createdon", "aiprocessedon", "documenttitle"
-]);
-
 const MAX_METER_INVOICE_ROWS = 50;
 
 /** PDF document icon: a page with a folded corner and a red "PDF" label. */
@@ -5236,6 +5231,8 @@ interface MeterInvoicesResponse {
   product: string | null;
   meter: string | null;
   total: number;
+  /** Columns chosen in Organization → invoiceServiceColumns; null shows every column. */
+  visibleColumns?: string[] | null;
   data: Array<Record<string, unknown>>;
 }
 

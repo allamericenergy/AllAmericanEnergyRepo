@@ -57,6 +57,24 @@ export function billCheck(newCharges: unknown, balanceForward: unknown, invoiceC
 
 export const normalizeInvoiceKey = (key: string) => key.replace(/[^A-Za-z0-9]/g, "").toLowerCase();
 
+/** Invoice columns the meter view hides unless Organization → invoiceServiceColumns selects them. */
+export const DEFAULT_HIDDEN_INVOICE_COLUMNS = new Set([
+  "vendor", "utilityaccountname", "accountnumber", "servicerefpod", "namekey", "meter",
+  "city", "state", "zip", "rate", "utility", "product",
+  "invoiceid", "extractionstatus", "extractionconfidence", "createdon", "aiprocessedon", "documenttitle"
+]);
+
+/**
+ * Invoice columns to show, in order. With a saved selection (names are matched
+ * ignoring case and underscores) exactly those columns appear in the saved
+ * order; without one, every column except the default-hidden ones.
+ */
+export function visibleInvoiceKeys(rowKeys: string[], configured?: string[] | null): string[] {
+  const byName = new Map(rowKeys.map((key) => [normalizeInvoiceKey(key), key]));
+  const chosen = (configured ?? []).flatMap((name) => byName.get(normalizeInvoiceKey(name)) ?? []);
+  return chosen.length ? [...new Set(chosen)] : rowKeys.filter((key) => !DEFAULT_HIDDEN_INVOICE_COLUMNS.has(normalizeInvoiceKey(key)));
+}
+
 export const INVOICE_SECTIONS: Array<{ title: string; match: (key: string, value: unknown) => boolean }> = [
   { title: "Invoice", match: (key, value) => /^(invoiceid|documenttitle|statementdate|invoicedate|invoicenumber|billcheck)$/.test(key) || (typeof value === "string" && /^\d{4}-\d{2}-\d{2}(T|$)/.test(value) && !/^(createdon|aiprocessedon)$/.test(key)) },
   { title: "Charges", match: (key) => /charge|cost|amount|balance|tax|fee|payment|credit|price|due|adjust|surcharge/.test(key) },
