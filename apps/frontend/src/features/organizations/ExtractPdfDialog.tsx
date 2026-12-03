@@ -7,6 +7,7 @@ import { IntiliGrid, type GridColumn } from "@intiligrid";
 import { api } from "../../lib/api";
 import { CreateUploadsDialog } from "./CreateUploadsDialog";
 import { meterOfLabel, splitBillByMeter, type BillMeter } from "../../lib/billMeters";
+import { openInvoiceReview, type ReviewUpdate } from "../../lib/invoiceReviewHandoff";
 import { billFileMessage, uploadInvoiceBillFile, type BillFileUpload } from "../../lib/uploadInvoiceBillFile";
 
 const MAX_FILE_MB = 15;
@@ -117,6 +118,8 @@ export function ExtractPdfDialog({ open, onClose, resume }: { open: boolean; onC
   const [saveError, setSaveError] = useState("");
   // Save outcome per upload id; cleared whenever the files are extracted again.
   const [saved, setSaved] = useState<Record<string, SaveResult>>({});
+  // Values corrected on the Review page, by row id; they replace the extracted bill when saving.
+  const [edits, setEdits] = useState<Record<string, Record<string, string>>>({});
   // Upload of each inserted invoice's PDF to its company's UtilityBills/<product> folder.
   const [fileUploads, setFileUploads] = useState<Record<string, "uploading" | BillFileUpload>>({});
   // Upload ids of duplicates waiting for the user to confirm or skip.
@@ -162,6 +165,7 @@ export function ExtractPdfDialog({ open, onClose, resume }: { open: boolean; onC
     request.current = controller;
     setLoading(true);
     setSaved({});
+    setEdits({});
     setFileUploads({});
     setSaveError("");
     setPendingDuplicates([]);
@@ -192,16 +196,42 @@ export function ExtractPdfDialog({ open, onClose, resume }: { open: boolean; onC
 
   // One row per meter: a bill listing several meters becomes several invoices,
   // each with all the bill's amounts and that meter's Meter and Service Ref/POD.
-  const results = useMemo(() => uploads.flatMap((item): Array<PdfUpload & { result: ExtractionResult; label: string }> => {
+  const results = useMemo(() => uploads.flatMap((item): Array<PdfUpload & { result: ExtractionResult; label: string; meterLabel: string }> => {
     if (!item.result) return [];
     const parts = splitBillByMeter(item.result);
-    return parts.map((result, index) => ({
-      ...item,
-      id: parts.length > 1 ? `${item.id}:m${index + 1}` : item.id,
-      result,
-      label: parts.length > 1 ? `${item.file.name} (${meterOfLabel(index, parts.length)})` : item.file.name
-    }));
-  }), [uploads]);
+    return parts.map((part, index) => {
+      const id = parts.length > 1 ? `${item.id}:m${index + 1}` : item.id;
+      return { ...item, id, result: edits[id] ? { ...part, bill: edits[id] } : part,
+      meterLabel: meterOfLabel(index, parts.length),
+      label: parts.length > 1 ? `${item.file.name} (${meterOfLabel(index, parts.length)})` : item.file.name };
+    });
+  }), [uploads, edits]);
+
+  // A bill that needs review, or one that could not be saved without a statement date, can be corrected on the Review page.
+  const canReview = (item: (typeof results)[number]) => {
+    const result = saved[item.id];
+    if (result?.status === "inserted") return false;
+    return item.result.extraction.status === "needs_review" || (result?.status === "failed" && result.code === "MISSING_STATEMENT_DATE");
+  };
+  // Read through a ref so the grid columns do not have to be rebuilt for the click handler.
+  const reviewRow = useRef<(id: string) => void>(() => undefined);
+  reviewRow.current = (id) => {
+    const item = results.find((entry) => entry.id === id);
+    if (!item) return;
+    const onUpdate: ReviewUpdate = (bill, result, upload) => {
+      setEdits((current) => ({ ...current, [id]: bill }));
+      if (result?.status !== "inserted") return;
+      setSaved((current) => ({ ...current, [id]: result as unknown as SaveResult }));
+      setPendingMissingMeters((current) => current.filter((value) => value !== id));
+      if (upload) setFileUploads((current) => ({ ...current, [id]: upload }));
+    };
+    openInvoiceReview({
+      fileName: item.file.name, label: item.meterLabel,
+      billType: item.result.billType, bill: item.result.bill, fields: item.result.fields, requiredFields: item.result.requiredFields,
+      issues: item.result.extraction.issues,
+      extraction: { status: item.result.extraction.status, confidence: item.result.extraction.confidence ?? null, processedOn: item.result.extraction.processedOn }
+    }, item.file, onUpdate);
+  };
 
   // One grid per bill type, each showing that type's required fields.
   const billGroups = useMemo(() => {
@@ -212,6 +242,12 @@ export function ExtractPdfDialog({ open, onClose, resume }: { open: boolean; onC
       const columns: GridColumn<BillRow>[] = [
         { field: "fileName", headerName: "PDF File", minWidth: 240, pinned: "left" },
         { field: "status", headerName: "Status", width: 130 },
+        {
+          field: "review", headerName: "Review", width: 110, sortable: false,
+          renderCell: ({ row }) => row.canReview
+            ? <Button size="small" variant="outlined" color="warning" onClick={(event) => { event.stopPropagation(); reviewRow.current(row.id); }}>Review</Button>
+            : null
+        },
         ...requiredFields.map((key): GridColumn<BillRow> => ({
           field: key,
           headerName: fieldLabel(key),
@@ -232,6 +268,7 @@ export function ExtractPdfDialog({ open, onClose, resume }: { open: boolean; onC
           id: item.id,
           fileName: item.label,
           status: item.status,
+          canReview: canReview(item) ? "yes" : "",
           reviewNotes: extraction.issues.map((issue) => `${fieldLabel(issue.field)}: ${issue.message}`).join(" · ")
         };
         for (const key of requiredFields) {
@@ -242,7 +279,7 @@ export function ExtractPdfDialog({ open, onClose, resume }: { open: boolean; onC
       });
       return { billType, columns, rows };
     });
-  }, [results]);
+  }, [results, saved]);
 
   // Not yet saved, failed, or a duplicate the user has not decided on yet.
   const savable = results.filter((item) => {
@@ -389,6 +426,7 @@ export function ExtractPdfDialog({ open, onClose, resume }: { open: boolean; onC
             event.target.value = "";
             if (!selected.length) return;
             setSaved({});
+            setEdits({});
             setFileUploads({});
             setSaveError("");
             setPendingDuplicates([]);

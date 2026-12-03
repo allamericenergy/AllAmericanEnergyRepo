@@ -5,6 +5,7 @@ import { isAxiosError } from "axios";
 import { Database, FileText, Maximize2, Minimize2 } from "lucide-react";
 import { api } from "../../lib/api";
 import { meterOfLabel, splitBillByMeter, type BillMeter } from "../../lib/billMeters";
+import { openInvoiceReview, type ReviewUpdate } from "../../lib/invoiceReviewHandoff";
 import { billFileMessage, uploadInvoiceBillFile, type BillFileUpload } from "../../lib/uploadInvoiceBillFile";
 
 const MAX_FILE_MB = 15;
@@ -14,9 +15,14 @@ interface ExtractionResult {
   fileName: string;
   billType: string;
   bill: Record<string, string>;
+  fields: Array<{ key: string; value: string; page: number | null; confidence: "high" | "medium" | "low" }>;
+  requiredFields: string[];
   /** Every meter on the bill; more than one gives one invoice row per meter. */
   meters?: BillMeter[];
-  extraction: { status: "complete" | "needs_review"; confidence?: number | null; processedOn?: string };
+  extraction: {
+    status: "complete" | "needs_review"; confidence?: number | null; processedOn?: string;
+    issues: Array<{ field: string; message: string }>;
+  };
 }
 type AccountCheck = "matches" | "otherMeter" | "notFound" | "missing" | "unknown";
 interface UploadItem {
@@ -83,6 +89,8 @@ export function MeterInvoiceUploadDialog({ files, meterAccountNumber, onClose, o
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [saves, setSaves] = useState<Record<string, RowSave>>({});
+  // Values corrected on the Review page, by row id; they replace the extracted bill when saving.
+  const [edits, setEdits] = useState<Record<string, Record<string, string>>>({});
   // Minimised to the bottom-right corner while PDFs are processing; restored when done.
   const [minimized, setMinimized] = useState(false);
   useEffect(() => setMinimized(running), [running]);
@@ -155,15 +163,34 @@ export function MeterInvoiceUploadDialog({ files, meterAccountNumber, onClose, o
   const rows = useMemo(() => items.flatMap((item): InvoiceRow[] => {
     if (!item.result) return [{ id: item.id, item, meterLabel: "" }];
     const parts = splitBillByMeter(item.result);
-    return parts.map((result, index) => ({
-      id: parts.length > 1 ? `${item.id}:m${index + 1}` : item.id, item, result, meterLabel: meterOfLabel(index, parts.length)
-    }));
-  }), [items]);
+    return parts.map((part, index) => {
+      const id = parts.length > 1 ? `${item.id}:m${index + 1}` : item.id;
+      return { id, item, result: edits[id] ? { ...part, bill: edits[id] } : part, meterLabel: meterOfLabel(index, parts.length) };
+    });
+  }), [items, edits]);
 
   // Only bills whose account number exists in the meter list can be inserted.
   const savable = rows.filter((row) => row.result && (row.item.account === "matches" || row.item.account === "otherMeter")
     && saves[row.id]?.status !== "inserted" && saves[row.id]?.status !== "duplicate");
   const duplicates = rows.filter((row) => saves[row.id]?.status === "duplicate");
+  // A bill that needs review can be corrected on the Review page, which saves it and reports back here.
+  function reviewRow(row: InvoiceRow) {
+    const { id, item, result } = row;
+    if (!result) return;
+    const onUpdate: ReviewUpdate = (bill, saveResult, upload) => {
+      setEdits((current) => ({ ...current, [id]: bill }));
+      if (saveResult?.status !== "inserted") return;
+      setSaves((current) => ({ ...current, [id]: {
+        status: "inserted", message: `Saved to ${saveResult.table} (Invoice ID ${saveResult.invoiceId}).`, fileUpload: upload
+      } }));
+      onSaved();
+    };
+    openInvoiceReview({
+      fileName: item.file.name, label: row.meterLabel || undefined, billType: result.billType, bill: result.bill,
+      fields: result.fields, requiredFields: result.requiredFields, issues: result.extraction.issues,
+      extraction: { status: result.extraction.status, confidence: result.extraction.confidence ?? null, processedOn: result.extraction.processedOn }
+    }, item.file, onUpdate);
+  }
   const setSave = (ids: string[], patch: Partial<RowSave>) => setSaves((current) => ({
     ...current, ...Object.fromEntries(ids.map((id) => [id, { ...current[id], ...patch } as RowSave]))
   }));
@@ -263,7 +290,8 @@ export function MeterInvoiceUploadDialog({ files, meterAccountNumber, onClose, o
       <table className="duplicate-invoice-table">
         <thead><tr><th>PDF File</th><th>Bill Type</th><th>Account Number</th><th>Meter</th><th>Service Ref/POD</th><th>Statement Date</th><th>Status</th></tr></thead>
         <tbody>
-          {rows.map(({ id, item, result, meterLabel }) => {
+          {rows.map((row) => {
+            const { id, item, result, meterLabel } = row;
             const rowSave = saves[id];
             return <tr key={id}>
             <td>{item.file.name}{meterLabel ? <div className="muted">{meterLabel}</div> : null}</td>
@@ -280,6 +308,8 @@ export function MeterInvoiceUploadDialog({ files, meterAccountNumber, onClose, o
                       {accountText[item.account].text}
                       {result?.extraction.status === "needs_review" ? " Some values need review." : ""}
                       {rowSave?.message ? <div><b>{rowSave.message}</b></div> : null}
+                      {result?.extraction.status === "needs_review" && rowSave?.status !== "inserted"
+                        ? <div><Button size="small" variant="outlined" color="warning" sx={{ mt: 0.5 }} onClick={() => reviewRow(row)}>Review &amp; edit</Button></div> : null}
                       {rowSave?.fileUpload === "uploading" ? <div className="extract-pdf-row-status"><CircularProgress size={12} aria-hidden="true" /> Uploading PDF to company folder…</div>
                         : rowSave?.fileUpload ? <div className={rowSave.fileUpload.ok ? undefined : "error"}>{billFileMessage(rowSave.fileUpload)}</div> : null}
                     </Alert> : null}

@@ -13,6 +13,7 @@ import { CompanyActivityPage, MyActivityPage } from "../features/activity/TeamAc
 import { ResetPasswordPage } from "../features/auth/ResetPasswordPage";
 import { AccountPage } from "../features/account/AccountPage";
 import { InvoiceComparePage } from "../features/invoices/InvoiceComparePage";
+import { InvoiceReviewPage } from "../features/invoices/InvoiceReviewPage";
 
 export function App() {
   return (
@@ -32,6 +33,7 @@ export function App() {
         <Route path="/contracts" element={<DashboardPage view="contracts" />} />
         <Route path="/meters" element={<DashboardPage view="meters" />} />
         <Route path="/invoices/compare" element={<InvoiceComparePage />} />
+        <Route path="/invoices/review" element={<InvoiceReviewPage />} />
         <Route path="/members" element={<MembersPage />} />
         <Route path="/activity" element={<MyActivityPage />} />
         <Route path="/account" element={<AccountPage />} />

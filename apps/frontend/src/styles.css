@@ -4522,3 +4522,11 @@ nav a:hover {
   flex: 1 1 auto;
   max-width: 640px;
 }
+
+/* Review invoice page: all extracted fields editable before saving. */
+.invoice-review-page { max-width: 1200px; margin: 0 auto; padding: 24px; }
+.invoice-review-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; }
+.invoice-review-header h1 { display: flex; align-items: center; gap: 0.5rem; margin: 0; font-size: 1.5rem; }
+.invoice-review-header p { margin: 4px 0 0; }
+.invoice-review-actions { display: flex; gap: 8px; }
+.invoice-review-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px 14px; margin-top: 8px; }
