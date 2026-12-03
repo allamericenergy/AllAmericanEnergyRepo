@@ -1,4 +1,4 @@
-import { Alert, Button, Checkbox, FormControlLabel, MenuItem, TextField } from "@mui/material";
+import { Alert, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, FormControlLabel, MenuItem, TextField } from "@mui/material";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { isAxiosError } from "axios";
 import { useEffect, useMemo, useState } from "react";
@@ -30,6 +30,7 @@ export function InvoiceServiceColumnsPanel() {
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [filter, setFilter] = useState("");
   const [notice, setNotice] = useState("");
+  const [confirmOpen, setConfirmOpen] = useState(false);
 
   const utilities = useQuery({
     queryKey: ["invoice-service-columns", "utilities"],
@@ -126,13 +127,25 @@ export function InvoiceServiceColumnsPanel() {
           {save.isError ? <Alert severity="error">{apiError(save.error) ?? "Unable to save the columns. Please try again."}</Alert> : null}
           {notice ? <Alert severity="success">{notice}</Alert> : null}
           <div className="upload-columns-actions">
-            <Button variant="contained" disabled={!checked.size || save.isPending} onClick={() => save.mutate()}>
+            <Button variant="contained" disabled={!checked.size || save.isPending} onClick={() => setConfirmOpen(true)}>
               {save.isPending ? "Saving…" : "Save"}
             </Button>
             {!checked.size ? <span className="muted">Select at least one column.</span> : null}
           </div>
         </> : null}
       </> : null}
+      <Dialog open={confirmOpen} onClose={() => setConfirmOpen(false)} maxWidth="xs" fullWidth>
+        <DialogTitle>Save invoice columns?</DialogTitle>
+        <DialogContent>
+          <DialogContentText>
+            Save {checked.size} of {names.length} columns for {utilities.data?.data.find((item) => String(item.id) === utilityId)?.name ?? "this utility"} · {columns.data?.productName ?? "this product"}? This replaces the saved list and changes the columns shown in the meter view.
+          </DialogContentText>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setConfirmOpen(false)}>Cancel</Button>
+          <Button variant="contained" autoFocus onClick={() => { setConfirmOpen(false); save.mutate(); }}>Confirm</Button>
+        </DialogActions>
+      </Dialog>
     </section>
   );
 }
