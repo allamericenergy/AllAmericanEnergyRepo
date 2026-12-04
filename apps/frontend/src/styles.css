@@ -684,12 +684,6 @@ nav a:hover {
 
 .kpi-grid article,
 .panel,
-.status-badge.drop-requested {
-  color: #6d28d9;
-  background: #ede9fe;
-  border: 1px solid #c4b5fd;
-}
-
 .login-card {
   background: white;
   border: 1px solid #e3e8ef;
@@ -3563,6 +3557,12 @@ nav a:hover {
   color: #b91c1c;
   background: #fee2e2;
   border: 1px solid #fca5a5;
+}
+
+.status-badge.drop-requested {
+  color: #6d28d9;
+  background: #ede9fe;
+  border: 1px solid #c4b5fd;
 }
 
 .login-card {
