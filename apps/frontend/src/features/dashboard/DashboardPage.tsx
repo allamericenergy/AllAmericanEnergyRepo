@@ -152,6 +152,8 @@ export function DashboardPage({ view }: DashboardPageProps) {
   const [isMeterColumnMenuOpen, setIsMeterColumnMenuOpen] = useState(true);
   const [meterColumnVisibility, setMeterColumnVisibility] = useState<Record<string, boolean>>({});
   const [meterError, setMeterError] = useState("");
+  const [extraMeters, setExtraMeters] = useState<ExtraMeter[]>([]);
+  const [isMeterConfirmOpen, setIsMeterConfirmOpen] = useState(false);
   const [meterAvailabilityNotice, setMeterAvailabilityNotice] = useState("");
   const [meterForm, setMeterForm] = useState<MeterForm>(emptyMeterForm());
   const meterDuplicateSession = useRef(0);
@@ -1415,6 +1417,7 @@ export function DashboardPage({ view }: DashboardPageProps) {
     setEditingMeterId(null);
     setMeterForm({ ...emptyMeterForm(), ...prefill });
     setMeterCompanySearch("");
+    setExtraMeters([]);
     setIsMeterModalOpen(true);
   }
 
@@ -1481,6 +1484,8 @@ export function DashboardPage({ view }: DashboardPageProps) {
     setMeterFormMode("create");
     setMeterForm(emptyMeterForm());
     setMeterCompanySearch("");
+    setExtraMeters([]);
+    setIsMeterConfirmOpen(false);
   }
 
   function editMeter(meter: MeterRow) {
@@ -1488,6 +1493,7 @@ export function DashboardPage({ view }: DashboardPageProps) {
     setMeterError("");
     setMeterFormMode("edit");
     setEditingMeterId(meter.id);
+    setExtraMeters([]);
     setMeterForm(meterToForm(meter));
     setMeterCompanySearch(companies.data?.data.find((company) => String(company.id) === String(meter.companyId))?.companyName ?? "");
     setIsMeterModalOpen(true);
@@ -1555,6 +1561,33 @@ export function DashboardPage({ view }: DashboardPageProps) {
     setMeterDuplicates((current) => current.slice(1));
   }
 
+  function addExtraMeter() {
+    setExtraMeters((current) => [...current, { key: Date.now() + current.length, serviceRefPod: "", rate: meterForm.rate, meter: "" }]);
+  }
+
+  function updateExtraMeter(key: number, patch: Partial<Omit<ExtraMeter, "key">>) {
+    setExtraMeters((current) => current.map((row) => row.key === key ? { ...row, ...patch } : row));
+  }
+
+  // With added meter rows the values are checked and confirmed before anything is saved.
+  function requestSaveMeter() {
+    if (savingMeter) return;
+    if (!extraMeters.length) { void saveMeter(); return; }
+    const rows = [{ meter: meterForm.meter, serviceRefPod: meterForm.serviceRefPod }, ...extraMeters];
+    if (rows.some((row) => !row.meter.trim())) { setMeterError("Enter a meter number in every meter row."); return; }
+    if (selectedMeterUtility?.serviceRefRequired && !serviceRefDisabled && extraMeters.some((row) => !row.serviceRefPod.trim())) {
+      setMeterError("Service Ref/POD is required in every added meter row for the selected utility.");
+      return;
+    }
+    const repeated = (values: string[]) => values.map((value) => value.trim().toUpperCase()).filter(Boolean).find((value, index, all) => all.indexOf(value) !== index);
+    const repeatedMeter = repeated(rows.map((row) => row.meter));
+    if (repeatedMeter) { setMeterError(`Meter ${repeatedMeter} is entered more than once.`); return; }
+    const repeatedRef = serviceRefDisabled ? undefined : repeated(rows.map((row) => row.serviceRefPod));
+    if (repeatedRef) { setMeterError(`Service Ref/POD ${repeatedRef} is entered more than once.`); return; }
+    setMeterError("");
+    setIsMeterConfirmOpen(true);
+  }
+
   async function saveMeter() {
     if (savingMeter) return;
     const companyId = viewedCompany?.id ? Number(viewedCompany.id) : meterForm.companyId;
@@ -1596,10 +1629,28 @@ export function DashboardPage({ view }: DashboardPageProps) {
         statusId: meterForm.statusId || undefined
       };
 
+      let savedMeterId = editingMeterId;
       if (meterFormMode === "edit" && editingMeterId !== null) {
         await api.patch(`/reports/meters/${editingMeterId}`, payload);
       } else {
-        await api.post("/reports/meters", payload);
+        const created = await api.post<{ data?: { id?: number | string } }>("/reports/meters", payload);
+        savedMeterId = Number(created.data?.data?.id) || null;
+      }
+
+      // Each added row is another meter of the same account, with its own Service Ref/POD and rate.
+      const savedRows = new Set<number>();
+      try {
+        for (const row of extraMeters) {
+          await api.post("/reports/meters", { ...payload, meter: row.meter.trim(), serviceRefPod: serviceRefDisabled ? payload.serviceRefPod : row.serviceRefPod.trim(), rate: row.rate || undefined });
+          savedRows.add(row.key);
+        }
+      } catch (error) {
+        // Keep only the rows that failed, and turn the saved first meter into an edit so a retry cannot duplicate it.
+        setExtraMeters((current) => current.filter((row) => !savedRows.has(row.key)));
+        if (savedMeterId) { setMeterFormMode("edit"); setEditingMeterId(savedMeterId); }
+        await meters.refetch();
+        setMeterError(`${companyApiError(error) ?? "Unable to save an added meter."} ${savedRows.size + 1} of ${extraMeters.length + 1} meters were saved; fix the rows left and submit again.`);
+        return;
       }
 
       await meters.refetch();
@@ -3650,9 +3701,29 @@ export function DashboardPage({ view }: DashboardPageProps) {
                 disabled={serviceRefDisabled}
                 helperText={serviceRefDisabled ? "Not used for this utility" : selectedMeterUtility?.serviceRefSize ? `Exactly ${selectedMeterUtility.serviceRefSize} numeric digits; separators are ignored` : ""}
               />
-              <TextField label="Meter" value={meterForm.meter} onChange={(event) => updateMeterForm("meter", event.target.value)} />
+              <div className="meter-box-with-add">
+                <TextField label="Meter" value={meterForm.meter} onChange={(event) => updateMeterForm("meter", event.target.value)} />
+                {!extraMeters.length && meterForm.meter.trim() && meterFormMode === "create" ? (
+                  <Tooltip title="add another meter"><Button size="small" variant="outlined" className="meter-add-button" aria-label="Add another meter" onClick={addExtraMeter}>+</Button></Tooltip>
+                ) : null}
+              </div>
               <TextField label="Name Key" value={meterForm.nameKey} onChange={(event) => updateMeterForm("nameKey", event.target.value)} />
             </div>
+            {extraMeters.map((row, index) => (
+              <div className="meter-form-row meter-extra-row" key={row.key}>
+                <TextField label="Service Ref/POD" value={serviceRefDisabled ? "NO" : row.serviceRefPod} disabled={serviceRefDisabled}
+                  required={Boolean(selectedMeterUtility?.serviceRefRequired)} onChange={(event) => updateExtraMeter(row.key, { serviceRefPod: event.target.value })} />
+                <MeterSelect label="Rate" value={row.rate} options={(meterLookups.data?.rates ?? []).filter((rate) => String(rate.utilityId ?? "") === String(meterForm.utilityId))}
+                  onChange={(value) => updateExtraMeter(row.key, { rate: value })} disabled={!meterForm.utilityId} />
+                <div className="meter-box-with-add">
+                  <TextField label="Meter" value={row.meter} onChange={(event) => updateExtraMeter(row.key, { meter: event.target.value })} />
+                  {index === extraMeters.length - 1 && row.meter.trim() ? (
+                    <Tooltip title="add another meter"><Button size="small" variant="outlined" className="meter-add-button" aria-label="Add another meter" onClick={addExtraMeter}>+</Button></Tooltip>
+                  ) : null}
+                </div>
+                <Tooltip title="Remove this meter"><IconButton size="small" aria-label="Remove meter row" onClick={() => setExtraMeters((current) => current.filter((item) => item.key !== row.key))}><Trash2 size={16} /></IconButton></Tooltip>
+              </div>
+            ))}
             <MeterSelect label="Tax Exempt" value={meterForm.taxExempt} options={meterLookups.data?.taxExempts ?? []} onChange={(value) => updateMeterForm("taxExempt", value)} />
             <TextField label="Cycle/Read Day" value={meterForm.cycleReadDay} onChange={(event) => updateMeterForm("cycleReadDay", event.target.value)} />
             <div className="meter-form-row">
@@ -3673,9 +3744,33 @@ export function DashboardPage({ view }: DashboardPageProps) {
         </DialogContent>
         <DialogActions>
           <Button onClick={cancelMeterModal} disabled={savingMeter}>Cancel</Button>
-          <Button variant="contained" onClick={() => void saveMeter()} disabled={savingMeter}>
+          <Button variant="contained" onClick={requestSaveMeter} disabled={savingMeter}>
             {savingMeter ? "Saving..." : meterFormMode === "edit" ? "Update Meter" : "Submit"}
           </Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog open={isMeterConfirmOpen} onClose={() => setIsMeterConfirmOpen(false)} fullWidth maxWidth="sm">
+        <DialogTitle>Confirm meters</DialogTitle>
+        <DialogContent>
+          <p>{meterFormMode === "edit" ? "Update the first meter and add" : "Add"} {extraMeters.length + (meterFormMode === "edit" ? 0 : 1)} meter{extraMeters.length + (meterFormMode === "edit" ? 0 : 1) === 1 ? "" : "s"} with these values?</p>
+          <table className="meter-confirm-table">
+            <thead><tr><th>#</th><th>Meter</th><th>Service Ref/POD</th><th>Rate</th></tr></thead>
+            <tbody>
+              {[{ key: 0, meter: meterForm.meter, serviceRefPod: meterForm.serviceRefPod, rate: meterForm.rate }, ...extraMeters].map((row, index) => (
+                <tr key={row.key}>
+                  <td>{index + 1}</td>
+                  <td>{row.meter.trim()}</td>
+                  <td>{serviceRefDisabled ? "NO" : row.serviceRefPod.trim() || "—"}</td>
+                  <td>{(meterLookups.data?.rates ?? []).find((rate) => Number(rate.id) === row.rate)?.name ?? "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setIsMeterConfirmOpen(false)}>Back</Button>
+          <Button variant="contained" onClick={() => { setIsMeterConfirmOpen(false); void saveMeter(); }}>Confirm</Button>
         </DialogActions>
       </Dialog>
 
@@ -4482,6 +4577,8 @@ function contractToForm(contract: ContractRow): ContractForm {
 
 /** Bill details ExtractPDF passes to Add New Meter; names are resolved to lookup ids here. */
 type ExtractedMeterPrefill = Partial<Omit<MeterForm, "productId">> & { productName?: string };
+
+interface ExtraMeter { key: number; serviceRefPod: string; rate: number; meter: string }
 
 interface MeterForm {
   companyId: number;

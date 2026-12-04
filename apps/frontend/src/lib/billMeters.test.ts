@@ -21,6 +21,28 @@ describe("splitBillByMeter", () => {
     expect(result.bill.meter).toBe("111");
   });
 
+  it("shows each meter's own values and drops readings it does not have", () => {
+    const withValues = {
+      bill: { accountNumber: "A1", meter: "111", serviceRefPod: "P1", totalInvoiceCost: "250.00", totalUsage: "900", readType: "Actual", temperature: "40" },
+      fields: [
+        { key: "totalUsage", value: "900", page: 1, confidence: "high" as const },
+        { key: "readType", value: "Actual", page: 1, confidence: "high" as const },
+        { key: "totalInvoiceCost", value: "250.00", page: 1, confidence: "high" as const }
+      ],
+      meters: [
+        { meter: "111", serviceRefPod: "P1" },
+        { meter: "222", serviceRefPod: "P2", values: { totalUsage: "1250", peakDemand: "30" } }
+      ]
+    };
+    const [first, second] = splitBillByMeter(withValues);
+    expect(first.bill).toEqual(withValues.bill);
+    expect(second.bill).toEqual({
+      accountNumber: "A1", meter: "222", serviceRefPod: "P2", totalInvoiceCost: "250.00", temperature: "40", totalUsage: "1250", peakDemand: "30"
+    });
+    expect(second.bill.readType).toBeUndefined();
+    expect(second.fields?.filter((field) => field.key === "totalUsage")).toEqual([{ key: "totalUsage", value: "1250", page: null, confidence: "medium" }]);
+  });
+
   it("leaves a single-meter bill unchanged", () => {
     const single = { ...result, meters: [{ meter: "111", serviceRefPod: "P1" }] };
     expect(splitBillByMeter(single)).toEqual([single]);

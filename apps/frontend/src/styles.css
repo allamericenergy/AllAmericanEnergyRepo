@@ -2415,6 +2415,41 @@ nav a:hover {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
+.meter-box-with-add {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.meter-box-with-add > .MuiTextField-root { width: 100%; }
+
+.meter-add-button {
+  min-width: 2rem !important;
+  padding: 0 0.7rem !important;
+  font-size: 1.15rem !important;
+  line-height: 1.5 !important;
+}
+
+.meter-extra-row {
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  align-items: start;
+}
+
+.meter-confirm-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 0.5rem;
+}
+
+.meter-confirm-table th,
+.meter-confirm-table td {
+  border-bottom: 1px solid #e3e8ef;
+  padding: 0.4rem 0.5rem;
+  text-align: left;
+}
+
 .meter-form-row-five {
   grid-template-columns: repeat(5, minmax(0, 1fr));
 }
