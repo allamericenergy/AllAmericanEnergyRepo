@@ -92,6 +92,9 @@ export function InvoiceReviewPage() {
         handoff?.onUpdate?.(finalBill, result, upload ?? undefined);
         clearInvoiceReview(key);
         setSaved({ result, upload });
+        // The opener already has the result; close this tab once the saved notice has shown briefly.
+        // (A tab that was not opened by a script keeps the notice, since browsers refuse to close it.)
+        window.setTimeout(() => window.close(), 800);
       } else {
         handoff?.onUpdate?.(finalBill);
         if (result?.status === "duplicate") setDuplicate(result);
