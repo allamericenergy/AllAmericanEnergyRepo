@@ -18,6 +18,8 @@ import { uploadColumnsRoutes } from "./routes/uploadColumns.routes.js";
 import { invoiceServiceColumnsRoutes } from "./routes/invoiceServiceColumns.routes.js";
 import { authenticate } from "./middleware/authenticate.js";
 import { createApp as createPdfApp } from "./pdf/app.js";
+import { lookupCityLocation } from "./services/cityLocation.js";
+import { lookupMeterRates } from "./services/meterRate.js";
 
 export function createApp() {
   const app = express();
@@ -83,6 +85,8 @@ export function createApp() {
       deployment: env.AZURE_OPENAI_DEPLOYMENT,
       timeoutMs: env.AZURE_OPENAI_PDF_TIMEOUT_MS
     },
+    locationLookup: lookupCityLocation,
+    rateLookup: lookupMeterRates,
     claude: {
       apiKey: env.ANTHROPIC_API_KEY,
       model: env.ANTHROPIC_PDF_MODEL,

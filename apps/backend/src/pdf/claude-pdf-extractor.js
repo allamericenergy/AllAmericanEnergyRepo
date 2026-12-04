@@ -80,11 +80,26 @@ export const claudeBillSchema = {
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['meter', 'serviceRefPod', 'page'],
+        required: ['meter', 'serviceRefPod', 'page', 'fields'],
         properties: {
           meter: { type: 'string' },
           serviceRefPod: { type: 'string' },
-          page: { type: 'integer' }
+          page: { type: 'integer' },
+          // The values the bill prints for this meter alone (usage, demand, read dates, ...).
+          fields: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['key', 'value', 'page', 'confidence'],
+              properties: {
+                key: { type: 'string', enum: ALL_FIELD_KEYS },
+                value: { type: 'string' },
+                page: { type: 'integer' },
+                confidence: { type: 'string', enum: ['high', 'medium', 'low'] }
+              }
+            }
+          }
         }
       }
     },
@@ -112,7 +127,7 @@ Read the whole PDF, including tables, charts, and scanned page images. Then:
 3. Value formats: dates as YYYY-MM-DD; money, usage, and other numbers as plain numbers without currency symbols, units, or thousands separators (for example 1234.56); a credit balance as a negative number; Auto Pay as Yes or No; everything else exactly as printed. "page" is the 1-based page where the value appears.
 4. Confidence: high when the value is clearly labeled and legible, medium when the label is implied by the layout, low when the text is hard to read or two places on the bill disagree. Add an issue for every low-confidence field and for any conflict, explaining what a reviewer should check.
 5. status is complete when every required field that a bill of this kind normally shows was found with high or medium confidence; otherwise needs_review.
-6. Bills with several meters or service points: report the first (primary) one in the fields, and put the second meter number in secondMeter. Also list EVERY meter on the bill in "meters" (the primary one first), each with its meter number and its own service reference / POD / service point ID / ESI ID exactly as printed ("" when the bill shows none for that meter). For a bill with a single meter, "meters" holds just that one; use [] when the bill shows no meter or service point at all.
+6. Bills with several meters or service points: report the first (primary) one in the fields, and put the second meter number in secondMeter. Also list EVERY meter on the bill in "meters" (the primary one first), each with its meter number and its own service reference / POD / service point ID / ESI ID exactly as printed ("" when the bill shows none for that meter). For a bill with a single meter, "meters" holds just that one; use [] when the bill shows no meter or service point at all. For every meter in "meters", also fill its own "fields" with the values the bill prints for that meter alone (for example usage, demand, read dates, read type and meter-level charges), using the same keys and value formats as the main fields. Do not repeat values that belong to the whole bill (account number, statement date, invoice totals) and do not copy another meter's numbers; use [] when the bill prints nothing separately for that meter.
 
 Temperature (only for bill types that list it): "temperature" is the most recent month's temperature printed on the bill, as a plain number. Take it from the latest (rightmost or current-period) entry of the temperature row under the usage history chart, a weather or "average temperature" comparison, or the current period in a temperature table. If both a current-period average and a monthly chart are shown, use the current-period average. Omit it if the bill prints no temperature. Do not report "product", "documentTitle" or "billCheck"; they are filled in by the CRM.
 
@@ -225,6 +240,20 @@ export function normalizeClaudeBill(parsed, { fileName } = {}) {
   return { billType, pageCount: parsed.pageCount, bill, fields, meters, requiredFields, missingFields, status, issues, confidence: extractionConfidence(fields) };
 }
 
+// Identifiers and bill-wide keys never belong to a single meter's values.
+const NON_METER_VALUE_KEYS = [...IDENTIFIER_FIELD_KEYS, 'secondMeter'];
+
+/** { key: value } for the values a bill prints for one meter. */
+function meterValues(rawFields) {
+  const values = {};
+  for (const field of Array.isArray(rawFields) ? rawFields : []) {
+    const value = String(field?.value ?? '').trim();
+    if (!value || !ALL_FIELD_KEYS.includes(field?.key) || NON_METER_VALUE_KEYS.includes(field.key) || field.key in values) continue;
+    values[field.key] = value;
+  }
+  return values;
+}
+
 /**
  * The bill's meters as cleaned { meter, serviceRefPod } pairs, the primary
  * (the bill's own meter / Service Ref/POD) first and without repeats.
@@ -232,8 +261,10 @@ export function normalizeClaudeBill(parsed, { fileName } = {}) {
 export function billMeters(rawMeters, bill) {
   const meters = [];
   const seen = new Set();
-  const add = (meter, serviceRefPod) => {
+  const add = (meter, serviceRefPod, rawFields) => {
     const item = { meter: cleanIdentifier(meter), serviceRefPod: cleanIdentifier(serviceRefPod) };
+    const values = meterValues(rawFields);
+    if (Object.keys(values).length) item.values = values;
     const key = `${item.meter.toUpperCase()}|${item.serviceRefPod.toUpperCase()}`;
     if ((!item.meter && !item.serviceRefPod) || seen.has(key)) return;
     seen.add(key);
@@ -243,7 +274,7 @@ export function billMeters(rawMeters, bill) {
   // A listed entry for the primary meter may carry its Service Ref/POD when the fields lack it.
   const primary = listed.find((item) => cleanIdentifier(item?.meter) && cleanIdentifier(item.meter).toUpperCase() === String(bill.meter ?? '').toUpperCase());
   add(bill.meter, bill.serviceRefPod || primary?.serviceRefPod);
-  for (const item of listed) add(item?.meter, item?.serviceRefPod);
+  for (const item of listed) add(item?.meter, item?.serviceRefPod, item?.fields);
   // Drop a primary entry with only one identifier when a listed entry fills in the other.
   if (meters.length > 1) {
     const [first, ...rest] = meters;

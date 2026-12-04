@@ -201,3 +201,25 @@ test('the schema asks for meters and the extraction returns them', async () => {
   assert.deepEqual(result.meters, [{ meter: '111', serviceRefPod: 'P1' }, { meter: '222', serviceRefPod: 'P2' }]);
   assert.ok(result.issues.some((issue) => issue.field === 'meter' && /2 meters/.test(issue.message)));
 });
+
+test('billMeters keeps the values printed for each additional meter', () => {
+  const meters = billMeters([
+    { meter: '111', serviceRefPod: 'P1', page: 1, fields: [{ key: 'totalUsage', value: '900', page: 1, confidence: 'high' }] },
+    { meter: '222', serviceRefPod: 'P2', page: 2, fields: [
+      { key: 'totalUsage', value: ' 1,250 ', page: 2, confidence: 'high' },
+      { key: 'readType', value: 'Actual', page: 2, confidence: 'medium' },
+      { key: 'accountNumber', value: '999', page: 2, confidence: 'high' },
+      { key: 'meter', value: '333', page: 2, confidence: 'high' },
+      { key: 'notAField', value: 'x', page: 2, confidence: 'high' },
+      { key: 'peakDemand', value: '', page: 2, confidence: 'low' }
+    ] }
+  ], { meter: '111', serviceRefPod: 'P1' });
+  assert.deepEqual(meters, [
+    { meter: '111', serviceRefPod: 'P1' },
+    { meter: '222', serviceRefPod: 'P2', values: { totalUsage: '1,250', readType: 'Actual' } }
+  ]);
+});
+
+test('the meter schema carries per-meter fields', () => {
+  assert.ok(claudeBillSchema.properties.meters.items.required.includes('fields'));
+});

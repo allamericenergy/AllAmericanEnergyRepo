@@ -6,8 +6,11 @@ import { extractChartTemperature, mergeChartTemperature } from './chart-temperat
 import { AzureVisionOcrError, azureLinesToBillRows, readPdfWithAzureVision } from './azure-vision-ocr.js';
 import { OpenAiPdfError, extractPdfWithOpenAi } from './openai-pdf-extractor.js';
 import { ClaudePdfError, extractPdfWithClaude } from './claude-pdf-extractor.js';
+import { fillLocationFromCity } from './city-location.js';
+import { fillRateFromMeters } from './meter-rate.js';
 
-export function createApp({ maxFileSizeMB = 10, extractionPath = '/api/pdf/extract', azureExtractionPath, azureVision = {}, openAiExtractionPath, openAi = {}, claudeExtractionPath, claude = {}, claudeDependencies = {} } = {}) {
+/** @param {Record<string, any> & { locationLookup?: (city: string) => Promise<any[]>, rateLookup?: (accountNumber: string) => Promise<any[]> }} [options] */
+export function createApp({ maxFileSizeMB = 10, extractionPath = '/api/pdf/extract', azureExtractionPath, azureVision = {}, openAiExtractionPath, openAi = {}, claudeExtractionPath, claude = {}, claudeDependencies = {}, locationLookup, rateLookup } = {}) {
   if (!Number.isFinite(maxFileSizeMB) || maxFileSizeMB <= 0) {
     throw new Error('MAX_FILE_SIZE_MB must be a positive number.');
   }
@@ -155,7 +158,11 @@ export function createApp({ maxFileSizeMB = 10, extractionPath = '/api/pdf/extra
       return res.status(415).json({ error: { code: 'INVALID_FILE_TYPE', message: 'The uploaded file is not a PDF.' } });
     }
     try {
-      const result = await extractPdfWithClaude(req.file.buffer, req.file.originalname, claude, claudeDependencies);
+      const extracted = await extractPdfWithClaude(req.file.buffer, req.file.originalname, claude, claudeDependencies);
+      // A bill that gives a city but no state or zip gets them from the city lookup.
+      const located = locationLookup ? await fillLocationFromCity(extracted, locationLookup) : extracted;
+      // No rate on the bill: use the one set on the account's meters for this utility.
+      const result = rateLookup ? await fillRateFromMeters(located, rateLookup) : located;
       return res.json({
         fileName: req.file.originalname,
         sizeBytes: req.file.size,
