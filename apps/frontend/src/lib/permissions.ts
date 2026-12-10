@@ -10,7 +10,7 @@ export const roleLabels: Record<Role, string> = {
 export const navByRole: Record<Role, string[]> = {
   superadmin: ["Dashboard", "Companies", "Contracts", "Meters", "Members", "Activity"],
   admin: ["Dashboard", "Companies", "Contracts", "Meters", "Members", "Activity"],
-  member: ["Dashboard", "Companies", "Contracts", "Meters", "Members", "Activity"],
+  member: ["Dashboard", "Companies", "Contracts", "Meters", "Activity"],
   user: ["Dashboard", "Members", "Activity"]
 };
 

@@ -10,10 +10,7 @@ import { api } from "../../lib/api";
 const registerSchema = z.object({
   firstName: z.string().trim().min(1, "First name is required."),
   lastName: z.string().trim().min(1, "Last name is required."),
-  email: z.string().trim().email("Enter a valid email address.").refine(
-    (email) => email.toLowerCase().endsWith("@allamerican.energy"),
-    "Email must use the @allamerican.energy domain."
-  ),
+  email: z.string().trim().email("Enter a valid email address."),
   phone: z.string().trim().min(1, "Phone is required."),
   company: z.string().trim().min(1, "Company is required."),
   department: z.string().trim().min(1, "Department is required."),
@@ -65,17 +62,18 @@ export function RegisterPage() {
       const parsed = registerSchema.parse(values);
       const response = await api.post("/auth/register", parsed);
       setRegistrationComplete(true);
+      const loginId = response.data.user?.username ? ` Your login ID is ${response.data.user.username}.` : "";
       if (response.data.emailSent) {
-        setMessage(response.data.verificationResent
+        setMessage((response.data.verificationResent
           ? `This account was already registered but not verified. A new verification email was sent to ${response.data.user.email}.`
-          : `Account created. A verification email was sent to ${response.data.user.email}.`);
+          : `Account created. A verification email was sent to ${response.data.user.email}.`) + loginId);
       } else if (response.data.verificationToken) {
         setLocalVerification({ email: response.data.user.email, token: response.data.verificationToken });
-        setMessage(response.data.verificationResent
+        setMessage((response.data.verificationResent
           ? "This development account already existed but was not verified. Use the button below to verify it."
-          : "Account created. SMTP is not configured locally, so use the button below to verify this development account.");
+          : "Account created. Email is not configured locally, so use the button below to verify this development account.") + loginId);
       } else {
-        setMessage("Account created, but the verification email could not be sent.");
+        setMessage("Account created, but the verification email could not be sent." + loginId);
       }
     } catch (submitError) {
       setError(registrationError(submitError));
@@ -133,7 +131,7 @@ export function RegisterPage() {
           <Box component="form" onSubmit={handleSubmit(submit)} className="auth-form">
             <TextField label="First name" required error={Boolean(errors.firstName)} helperText={errors.firstName?.message} {...register("firstName", requiredText("First name is required."))} />
             <TextField label="Last name" required error={Boolean(errors.lastName)} helperText={errors.lastName?.message} {...register("lastName", requiredText("Last name is required."))} />
-            <TextField label="Email" type="email" required placeholder="name@allamerican.energy" error={Boolean(errors.email)} helperText={errors.email?.message ?? "Use your @allamerican.energy email address."} {...register("email", { validate: (value) => {
+            <TextField label="Email" type="email" required placeholder="name@example.com" error={Boolean(errors.email)} helperText={errors.email?.message ?? "Your verification email is sent to this address."} {...register("email", { validate: (value) => {
               const result = registerSchema.shape.email.safeParse(value);
               return result.success || result.error.issues[0]?.message || "Enter a valid email address.";
             } })} />

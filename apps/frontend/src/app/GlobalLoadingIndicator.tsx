@@ -1,6 +1,7 @@
 import { useQueryClient, type Query, type QueryKey } from "@tanstack/react-query";
 import { Zap } from "lucide-react";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { isProcessing, subscribeProcessing } from "../lib/processingActivity";
 
 // Data is being loaded for the first time, or reloaded after a change (a save
 // invalidates its list). Timed background refreshes, such as the activity
@@ -52,7 +53,7 @@ export function listName(queryKey: QueryKey): string {
   return listNames[String(name)] ?? titleCase(String(name ?? "Data"));
 }
 
-/** Large animated loading image in the middle of the page, naming each list that is loading. */
+/** Large animated image in the middle of the page while a button action is processing or lists are loading. */
 export function GlobalLoadingIndicator() {
   const cache = useQueryClient().getQueryCache();
   const subscribe = useCallback((notify: () => void) => cache.subscribe(notify), [cache]);
@@ -60,7 +61,8 @@ export function GlobalLoadingIndicator() {
   const loadingNames = useSyncExternalStore(subscribe, () => [...new Set(cache
     .findAll({ fetchStatus: "fetching", predicate: isLoadingData })
     .map((query) => listName(query.queryKey)))].sort().join("\n"));
-  const loading = loadingNames !== "";
+  const processing = useSyncExternalStore(subscribeProcessing, isProcessing);
+  const loading = loadingNames !== "" || processing;
   const [visible, setVisible] = useState(false);
 
   // The delay restarts only when loading starts, not each time the names change.
@@ -76,7 +78,7 @@ export function GlobalLoadingIndicator() {
   const names = loadingNames ? loadingNames.split("\n") : [];
   return (
     <div className="global-loading" role="status" aria-live="polite">
-      {visible && names.length ? (
+      {visible && loading ? (
         <>
           <div className="global-loading-bar" aria-hidden="true" />
           <div className="global-loading-card">
@@ -84,7 +86,7 @@ export function GlobalLoadingIndicator() {
               <span className="global-loading-ring" />
               <Zap size={40} />
             </span>
-            <strong>Loading {names.length === 1 ? names[0] : "lists"}…</strong>
+            <strong>{!names.length ? "Processing…" : `Loading ${names.length === 1 ? names[0] : "lists"}…`}</strong>
             {names.length > 1 ? <ul>{names.map((name) => <li key={name}>{name}</li>)}</ul> : null}
           </div>
         </>

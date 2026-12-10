@@ -54,7 +54,8 @@ interface MemberForm {
   password: string;
 }
 
-const isOrganizationEmail = (email: string) => /^[^\s@]+@allamerican\.energy$/i.test(email.trim());
+interface CreatedMember { loginEmail?: string; emailSent?: boolean; temporaryPassword?: string; email: string }
+const isEmail = (email: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
 
 const memberColumns: GridColumn<MemberRow>[] = [
   { field: "fullName", headerName: "Name", minWidth: 190, flex: 1 },
@@ -104,7 +105,8 @@ export function MembersPanel({ companyId, companyIds, companyLabels, canAdd = fa
   const [gridKey, setGridKey] = useState(0);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState("");
-  const [createdLoginEmail, setCreatedLoginEmail] = useState("");
+  const [createdMember, setCreatedMember] = useState<CreatedMember | null>(null);
+  const [updateNotice, setUpdateNotice] = useState<{ email: string; sent: boolean; associated?: boolean } | null>(null);
   const [createMode, setCreateMode] = useState<"new" | "existing">("new");
   const [existingMemberId, setExistingMemberId] = useState("");
   const [form, setForm] = useState<MemberForm>(emptyMemberForm());
@@ -168,7 +170,8 @@ export function MembersPanel({ companyId, companyIds, companyLabels, canAdd = fa
 
   function openCreate() {
     setError("");
-    setCreatedLoginEmail("");
+    setCreatedMember(null);
+    setUpdateNotice(null);
     setFormMode("create");
     setCreateMode("new");
     setExistingMemberId("");
@@ -206,7 +209,7 @@ export function MembersPanel({ companyId, companyIds, companyLabels, canAdd = fa
       }
       setIsSaving(true);
       try {
-        await api.patch(`/reports/members/${encodeURIComponent(String(existingMember.id))}`, {
+        const response = await api.patch(`/reports/members/${encodeURIComponent(String(existingMember.id))}`, {
           firstName: existingMember.firstName ?? "",
           lastName: existingMember.lastName ?? "",
           email: existingMember.email ?? "",
@@ -217,7 +220,8 @@ export function MembersPanel({ companyId, companyIds, companyLabels, canAdd = fa
           designation: existingMember.designation ?? "",
           notes: existingMember.notes ?? "",
           password: ""
-        });
+        }) as { data: { emailSent?: boolean } };
+        setUpdateNotice({ email: existingMember.email ?? "", sent: Boolean(response.data.emailSent), associated: true });
         await refreshMembers();
         await existingMembers.refetch();
         setFormOpen(false);
@@ -229,8 +233,8 @@ export function MembersPanel({ companyId, companyIds, companyLabels, canAdd = fa
       }
       return;
     }
-    if (!isOrganizationEmail(form.email)) {
-      setError("Email must use the @allamerican.energy domain.");
+    if (!isEmail(form.email)) {
+      setError("Enter a valid email address.");
       return;
     }
     setIsSaving(true);
@@ -244,14 +248,15 @@ export function MembersPanel({ companyId, companyIds, companyLabels, canAdd = fa
       company: form.company.trim(),
       department: form.department.trim(),
       designation: form.designation.trim(),
-      memberType: formMode === "create" && canAssignMemberType ? form.memberType : undefined
+      memberType: canAssignMemberType ? form.memberType : undefined
     };
     try {
       if (formMode === "edit" && editingMember) {
-        await api.patch(`/reports/members/${encodeURIComponent(String(editingMember.id))}`, payload);
+        const response = await api.patch(`/reports/members/${encodeURIComponent(String(editingMember.id))}`, payload) as { data: { emailSent?: boolean } };
+        setUpdateNotice({ email: payload.email, sent: Boolean(response.data.emailSent) });
       } else {
-        const response = await api.post("/reports/members", payload) as { data: { loginEmail?: string } };
-        setCreatedLoginEmail(response.data.loginEmail ?? "");
+        const response = await api.post("/reports/members", payload) as { data: Omit<CreatedMember, "email"> };
+        setCreatedMember({ ...response.data, email: payload.email });
       }
       await refreshMembers();
       setFormOpen(false);
@@ -303,8 +308,8 @@ export function MembersPanel({ companyId, companyIds, companyLabels, canAdd = fa
     setGridKey((current) => current + 1);
   }
 
-  const formValid = form.firstName.trim() && form.lastName.trim() && isOrganizationEmail(form.email)
-    && (formMode === "edit" ? !form.password || form.password.length >= 12 : form.password.length >= 12);
+  const formValid = form.firstName.trim() && form.lastName.trim() && isEmail(form.email)
+    && (!form.password || form.password.length >= 12);
 
   return (
     <>
@@ -326,7 +331,15 @@ export function MembersPanel({ companyId, companyIds, companyLabels, canAdd = fa
           </div>
         </div>
         {error ? <p className="error">{error}</p> : null}
-        {createdLoginEmail ? <Alert severity="success" onClose={() => setCreatedLoginEmail("")}>Member created. Login ID: <strong>{createdLoginEmail}</strong>.</Alert> : null}
+        {updateNotice ? <Alert severity={updateNotice.sent ? "success" : "warning"} onClose={() => setUpdateNotice(null)}>
+          {updateNotice.associated ? "Member associated with the company" : "Member updated"}{updateNotice.sent ? `. The details were emailed to ${updateNotice.email}.` : `, but the email to ${updateNotice.email} could not be sent.`}
+        </Alert> : null}
+        {createdMember ? <Alert severity={createdMember.emailSent ? "success" : "warning"} onClose={() => setCreatedMember(null)}>
+          Member created. Login ID: <strong>{createdMember.loginEmail}</strong>.{" "}
+          {createdMember.emailSent
+            ? <>The login details and temporary password were emailed to {createdMember.email}.</>
+            : <>The email to {createdMember.email} could not be sent. Give the member this temporary password: <strong>{createdMember.temporaryPassword}</strong></>}
+        </Alert> : null}
         {members.isError ? <p className="error">{memberError(members.error) ?? "Unable to load members."}</p> : null}
         {members.isLoading ? <p className="muted">Loading members...</p> : null}
         <div className={compact ? "contract-grid-wrap members-grid-wrap" : "members-grid-wrap"}>
@@ -375,12 +388,12 @@ export function MembersPanel({ companyId, companyIds, companyLabels, canAdd = fa
           <div className="company-form-grid">
             <TextField label="First name" required value={form.firstName} onChange={(event) => updateMember("firstName", event.target.value)} />
             <TextField label="Last name" required value={form.lastName} onChange={(event) => updateMember("lastName", event.target.value)} />
-            <TextField label="Email" type="email" required placeholder="name@allamerican.energy" value={form.email} error={Boolean(form.email.trim()) && !isOrganizationEmail(form.email)} helperText={!form.email.trim() || isOrganizationEmail(form.email) ? "Use an @allamerican.energy email address." : "Email must use the @allamerican.energy domain."} onChange={(event) => updateMember("email", event.target.value)} />
+            <TextField label="Email" type="email" required placeholder="name@example.com" value={form.email} error={Boolean(form.email.trim()) && !isEmail(form.email)} helperText={formMode === "create" ? "Login details are sent here. The login ID (name@allamerican.energy) is created automatically." : !form.email.trim() || isEmail(form.email) ? "" : "Enter a valid email address."} onChange={(event) => updateMember("email", event.target.value)} />
             <TextField label="Phone" value={form.phone} onChange={(event) => updateMember("phone", event.target.value)} />
             {!companyId ? <TextField label="Company" value={form.company} onChange={(event) => updateMember("company", event.target.value)} /> : null}
             <TextField label="Department" value={form.department} onChange={(event) => updateMember("department", event.target.value)} />
             <TextField label="Role" value={form.designation} onChange={(event) => updateMember("designation", event.target.value)} />
-            {formMode === "create" && canAssignMemberType ? (
+            {canAssignMemberType ? (
               <TextField
                 select
                 required
@@ -394,7 +407,7 @@ export function MembersPanel({ companyId, companyIds, companyLabels, canAdd = fa
                 <MenuItem value="user">User</MenuItem>
               </TextField>
             ) : null}
-            <TextField label={formMode === "edit" ? "New password" : "Password"} type="password" required={formMode === "create"} value={form.password} helperText={formMode === "edit" ? "Leave blank to keep the current password; minimum 12 characters when changed." : "Minimum 12 characters."} onChange={(event) => updateMember("password", event.target.value)} />
+            {formMode === "edit" ? <TextField label="New password" type="password" value={form.password} helperText="Leave blank to keep the current password; minimum 12 characters when changed." onChange={(event) => updateMember("password", event.target.value)} /> : null}
             <RichTextEditor label="Notes" value={form.notes} onChange={(value) => updateMember("notes", value)} />
           </div>
           )}

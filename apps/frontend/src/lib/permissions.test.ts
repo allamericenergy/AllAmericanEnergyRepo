@@ -21,3 +21,9 @@ describe("role navigation", () => {
     expect(normalizeRole("superAdmin")).toBe("superadmin");
   });
 });
+
+describe("member navigation", () => {
+  it("has no Members item in the top menu", () => {
+    expect(navByRole.member).toEqual(["Dashboard", "Companies", "Contracts", "Meters", "Activity"]);
+  });
+});

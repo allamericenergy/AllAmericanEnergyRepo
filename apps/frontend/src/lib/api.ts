@@ -1,3 +1,4 @@
+import { trackProcessing } from "./processingActivity";
 import axios from "axios";
 import { isSessionInactive, SESSION_LAST_ACTIVITY_KEY } from "../features/auth/sessionTimeout";
 
@@ -24,6 +25,10 @@ console.log("API baseURL", apiBaseUrl);
 export const api = axios.create({
   baseURL: apiBaseUrl
 });
+
+// Every request sent through `api` is counted while a button click is waiting for it.
+const sendRequest = axios.getAdapter(api.defaults.adapter);
+api.defaults.adapter = (config) => trackProcessing(config.method, config.url, () => sendRequest(config));
 
 let refreshRequest: Promise<string> | null = null;
 
