@@ -19,6 +19,9 @@ const IDENTITY_KEYS = ["meter", "serviceRefPod"] as const;
 // first meter, so another meter never inherits them: it shows its own or none.
 const METER_READING_KEY = /^(totalUsage|kwh|kw|totalKwh|totalKw|billedDemand|readDemand|peakDemand|readDate|readType|nextReadDate|solarMeter|solarOff|neBank)/;
 
+// Charges of one service (a water meter or a fire line), never shared between rows.
+const SERVICE_CHARGE_KEY = /^(waterService|waterServiceFee|waterUsageCost|sewerService|sewerServiceFee|sewerUsageCost|fireService)$/;
+
 /**
  * One extraction result per meter on the bill. Every row keeps the bill-wide
  * details and amounts (account, statement date, totals), and shows that meter's
@@ -37,6 +40,10 @@ export function splitBillByMeter<T extends SplittableResult>(result: T): T[] {
     }
     // Readings from the first meter are not another meter's readings.
     if (index > 0) for (const key of Object.keys(bill)) if (METER_READING_KEY.test(key) && !(key in own)) delete bill[key];
+    // A charge another row claims as its own (a fire line's amount) is not repeated on this one.
+    for (const key of Object.keys(bill)) {
+      if (SERVICE_CHARGE_KEY.test(key) && !(key in own) && (index > 0 || meters.some((other, at) => at !== index && key in (other.values ?? {})))) delete bill[key];
+    }
     Object.assign(bill, own);
 
     // Keep the field order: identity fields take this meter's values, readings come from the meter.

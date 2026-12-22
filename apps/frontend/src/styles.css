@@ -1181,6 +1181,17 @@ nav a:hover {
 .meter-company-product-icon.gas-power { background: #c52b6b; }
 .meter-company-product-icon.water { background: #0f5da8; }
 .meter-company-product-icon.sewer { background: #4f5f70; }
+.meter-company-product-icon.solar { background: #b45309; }
+
+/* Product type icon beside the meter view heading. */
+.company-account-header h1 .meter-view-heading-product {
+  align-self: center;
+  width: 2.1rem;
+  height: 2.1rem;
+  border-radius: 6px;
+}
+
+.company-account-header h1 .meter-view-heading-product svg { width: 1.3rem; height: 1.3rem; }
 
 .meter-trend-card {
   position: relative;
@@ -4193,6 +4204,7 @@ nav a:hover {
   width: 100%;
 }
 
+
 .usage-bar-grid {
   stroke: #e5e4df;
   stroke-width: 1;
@@ -4558,7 +4570,14 @@ nav a:hover {
 .meter-overview-chart {
   display: flex;
   flex: 1 1 420px;
+  flex-wrap: wrap;
+  gap: 16px;
   min-width: 0;
+}
+
+.meter-overview-chart .usage-bar {
+  flex: 1 1 auto;
+  max-width: 640px;
 }
 
 .meter-overview-chart .usage-line-card {

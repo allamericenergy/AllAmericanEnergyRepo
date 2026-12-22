@@ -86,6 +86,8 @@ function useEntranceProgress(trigger: unknown) {
 
 const MAX_MONTHS = 24;
 const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+// The usage chart always spans the latest 13 months (same month last year through the latest statement), like the cost chart.
+const USAGE_MONTHS = 13;
 const BAR_COLOR = SLICE_COLORS[0];
 const compactFormat = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
 
@@ -138,7 +140,7 @@ const PLOT = { left: 48, right: 8, top: 12, bottom: 34 };
 
 /** Animated column chart of total usage per statement month. Single series, so no legend box. */
 export function UsageBarChart({ points, title = "Total Usage by Month" }: { points: UsagePoint[]; title?: string }) {
-  const months = useMemo(() => buildMonths(points), [points]);
+  const months = useMemo(() => buildMonths(points, false, USAGE_MONTHS, true), [points]);
   const progress = useEntranceProgress(months);
   const [hovered, setHovered] = useState<string | null>(null);
   const [tooltip, setTooltip] = useState<{ x: number; y: number } | null>(null);
@@ -154,12 +156,22 @@ export function UsageBarChart({ points, title = "Total Usage by Month" }: { poin
   const band = plotWidth / months.length;
   const barWidth = Math.max(Math.min(band - 2, 28), 2);
   const y = (value: number) => PLOT.top + plotHeight - (value / top) * plotHeight;
-  const labelEvery = Math.ceil(months.length / 12);
+  const labelEvery = Math.ceil(months.length / USAGE_MONTHS);
   const active = months.find((month) => month.key === hovered) ?? null;
+  // The chart ends at the latest month with a statement, so that is the last usage.
+  const last = months[months.length - 1];
+  const range = `${MONTH_NAMES[months[0].month]} ${months[0].year} – ${MONTH_NAMES[last.month]} ${last.year}`;
+  const total = months.reduce((sum, month) => sum + month.usage, 0);
 
   return (
-    <figure className="usage-chart usage-bar" aria-label={title}>
-      <figcaption className="usage-pie-title">{title}</figcaption>
+    <figure className="usage-chart usage-bar usage-line-card" aria-label={`${title}, ${range}`}>
+      <figcaption className="usage-line-header">
+        <span className="usage-line-title">{title}<span className="usage-line-range">{range}</span></span>
+        <span className="usage-line-stats">
+          <span><small>Latest</small>{usageFormat.format(last.usage)}</span>
+          <span><small>{USAGE_MONTHS}-mo total</small>{usageFormat.format(total)}</span>
+        </span>
+      </figcaption>
       <div ref={wrapRef} className="usage-pie-plot usage-bar-plot" onMouseLeave={() => { setHovered(null); setTooltip(null); }}>
         <svg viewBox={`0 0 ${BAR_WIDTH} ${BAR_HEIGHT}`} width="100%" role="img"
           aria-label={`${title}: ${months.map((month) => `${month.label} ${usageFormat.format(month.usage)}`).join(", ")}`}>

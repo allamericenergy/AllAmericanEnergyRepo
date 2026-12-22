@@ -6,7 +6,7 @@ import { contractMeterLabel } from "../../lib/contractMeterLabel";
 import { Alert, Autocomplete, Badge, Button, Checkbox, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, IconButton, InputAdornment, MenuItem, TextField, Tooltip } from "@mui/material";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { isAxiosError } from "axios";
-import { Activity, ArrowLeftRight, Building2, Columns3, Droplet, Eye, FileText, Flame, Folder, FolderOpen, GitBranch, PanelLeftClose, Pencil, Plus, Power, Trash2, Upload, Waves, Zap } from "lucide-react";
+import { Activity, ArrowLeftRight, Building2, Columns3, Droplet, Eye, FileText, Flame, Folder, FolderOpen, GitBranch, PanelLeftClose, Pencil, Plus, Power, Sun, Trash2, Upload, Waves, Zap } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -15,7 +15,7 @@ import { api } from "../../lib/api";
 import { hasMeterInputData } from "../../lib/spreadsheetRows";
 import { IntiliGrid, type GridColumn, type GridSortModel } from "@intiligrid";
 import { useAuthStore } from "../auth/authStore";
-import { InvoiceCostLineChart, type UsagePoint } from "./UsagePieChart";
+import { InvoiceCostLineChart, UsageBarChart, type UsagePoint } from "./UsagePieChart";
 import { billCheck, formatInvoiceValue, INVOICE_SECTIONS, invoiceChangeFormat, invoiceNumber, invoiceOptionLabel, invoicePercentFormat, invoiceStatementKey, invoiceTypeForProduct, normalizeInvoiceKey, openInvoiceCompare, visibleInvoiceKeys, type MeterInvoiceRow } from "../invoices/invoiceFields";
 import { MembersPanel } from "../members/MembersPage";
 import type { ExtractPdfReturnState } from "../organizations/ExtractPdfDialog";
@@ -601,10 +601,10 @@ export function DashboardPage({ view }: DashboardPageProps) {
       } as GridColumn<MeterInvoiceRow>;
     })];
   }, [viewedMeterInvoices.data, viewedMeter?.companyId, viewedMeter?.product]);
-  // Statement date + total invoice cost per invoice, for the meter view chart.
-  const meterCostPoints = useMemo(() => {
+  // Statement date + total invoice cost / total usage per invoice, for the meter view charts.
+  const { meterCostPoints, meterUsagePoints } = useMemo(() => {
     const rows = viewedMeterInvoices.data?.data ?? [];
-    if (!rows.length) return [] as UsagePoint[];
+    if (!rows.length) return { meterCostPoints: [] as UsagePoint[], meterUsagePoints: [] as UsagePoint[] };
     const columnKey = (name: string) => Object.keys(rows[0]).find((key) => key.replace(/[^A-Za-z0-9]/g, "").toLowerCase() === name);
     const dateKey = columnKey("statementdate");
     const pointsFor = (valueKey: string | undefined, positiveOnly: boolean): UsagePoint[] => {
@@ -617,7 +617,7 @@ export function DashboardPage({ view }: DashboardPageProps) {
         return date && Number.isFinite(value) && (!positiveOnly || value > 0) ? [{ date, usage: value }] : [];
       });
     };
-    return pointsFor(columnKey("totalinvoicecost"), false);
+    return { meterCostPoints: pointsFor(columnKey("totalinvoicecost"), false), meterUsagePoints: pointsFor(columnKey("totalusage"), true) };
   }, [viewedMeterInvoices.data]);
   // "Parent.Company" for a subcompany's meter, else just the company name (no list markers).
   const viewedMeterCompanyLabel = useMemo(() => {
@@ -3794,6 +3794,17 @@ export function DashboardPage({ view }: DashboardPageProps) {
               <div className="company-account-header">
                 <div>
                   <h1 id="meter-view-title"><Activity size={34} />Meter {viewedMeter.meter || viewedMeter.accountNumber || viewedMeter.id}
+                    {/* The product type (electric, gas, water, ...) as an icon beside the heading. */}
+                    {(() => {
+                      const productIcon = meterProductIcon(viewedMeter.product);
+                      if (!productIcon) return null;
+                      const ProductIcon = productIcon.Icon;
+                      return <Tooltip title={viewedMeter.product?.trim() || "Product"} arrow>
+                        <span className={`meter-company-product-icon meter-view-heading-product ${productIcon.className}`} aria-label={viewedMeter.product?.trim() || "Product"}>
+                          <ProductIcon aria-hidden="true" />
+                        </span>
+                      </Tooltip>;
+                    })()}
                     {/* Account number in small type, unless the heading already shows it or the utility has none. */}
                     {viewedMeter.meter && viewedMeter.accountNumber && viewedMeter.accountNumberSize !== 0
                       ? <span className="meter-view-heading-account">Account # {viewedMeter.accountNumber}</span> : null}
@@ -3887,9 +3898,10 @@ export function DashboardPage({ view }: DashboardPageProps) {
                       <div><dt>Related Contracts</dt><dd>{viewedMeterContracts.isLoading ? "…" : viewedMeterContracts.isError ? "-" : viewedMeterContracts.data?.total ?? 0}</dd></div>
                       <div><dt>Invoices</dt><dd>{viewedMeterInvoices.isLoading ? "…" : viewedMeterInvoices.isError ? "-" : viewedMeterInvoices.data?.total ?? 0}</dd></div>
                     </dl>
-                    {meterCostPoints.length ? (
+                    {meterCostPoints.length || meterUsagePoints.length ? (
                       <div className="meter-overview-chart">
-                        <InvoiceCostLineChart key={`cost-line-${viewedMeter.id}`} points={meterCostPoints} />
+                        {meterCostPoints.length ? <InvoiceCostLineChart key={`cost-line-${viewedMeter.id}`} points={meterCostPoints} /> : null}
+                        {meterUsagePoints.length ? <UsageBarChart key={`usage-bar-${viewedMeter.id}`} points={meterUsagePoints} /> : null}
                       </div>
                     ) : null}
                   </div>
@@ -5489,5 +5501,6 @@ function meterProductIcon(product: string | null | undefined) {
   if (normalizedProduct.includes("gas")) return { Icon: Flame, className: "gas" };
   if (normalizedProduct.includes("water")) return { Icon: Droplet, className: "water" };
   if (/power|electric/.test(normalizedProduct)) return { Icon: Zap, className: "electric" };
+  if (normalizedProduct.includes("solar")) return { Icon: Sun, className: "solar" };
   return null;
 }

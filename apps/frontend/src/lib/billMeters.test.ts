@@ -43,6 +43,18 @@ describe("splitBillByMeter", () => {
     expect(second.fields?.filter((field) => field.key === "totalUsage")).toEqual([{ key: "totalUsage", value: "1250", page: null, confidence: "medium" }]);
   });
 
+  it("puts a fire line on its own row with its size and charge", () => {
+    const rows = splitBillByMeter({
+      bill: { accountNumber: "A1", meter: "2021700139", rate: '2"', fireService: "120.00", totalInvoiceCost: "500.00" },
+      meters: [
+        { meter: "2021700139", serviceRefPod: "", values: { rate: '2"' } },
+        { meter: "", serviceRefPod: "", values: { rate: '6"', fireService: "120.00" } }
+      ]
+    });
+    expect(rows[0].bill).toEqual({ accountNumber: "A1", meter: "2021700139", rate: '2"', totalInvoiceCost: "500.00" });
+    expect(rows[1].bill).toEqual({ accountNumber: "A1", rate: '6"', fireService: "120.00", totalInvoiceCost: "500.00" });
+  });
+
   it("leaves a single-meter bill unchanged", () => {
     const single = { ...result, meters: [{ meter: "111", serviceRefPod: "P1" }] };
     expect(splitBillByMeter(single)).toEqual([single]);
