@@ -43,6 +43,8 @@ export function DashboardPage({ view }: DashboardPageProps) {
   const canManageCompanies = hasAdminDashboard;
   const canManageMembers = hasAdminDashboard;
   const canDeleteCompanies = user?.role === "superadmin";
+  // Members can view meters but not edit them.
+  const canEditMeters = user?.role !== "member";
   const [companiesToDelete, setCompaniesToDelete] = useState<TblCompanyRow[]>([]);
   const [isDeletingCompanies, setIsDeletingCompanies] = useState(false);
   const [deleteCompanyError, setDeleteCompanyError] = useState("");
@@ -695,11 +697,11 @@ export function DashboardPage({ view }: DashboardPageProps) {
     { field: "customerId", headerName: "Customer ID", width: 140 },
     { field: "companyName", headerName: "Company", minWidth: 220, flex: 1 },
     { field: "legalEntityName", headerName: "Legal Entity", minWidth: 220 },
-    { field: "email", headerName: "Email", minWidth: 220 },
-    { field: "phoneNumber", headerName: "Phone", width: 150 },
     { field: "mailingAddress", headerName: "Address", minWidth: 240 },
     { field: "city", headerName: "City", width: 140 },
     { field: "state", headerName: "State", width: 120 },
+    { field: "email", headerName: "Email", minWidth: 220 },
+    { field: "phoneNumber", headerName: "Phone", width: 150 },
     {
       field: "id",
       headerName: "Actions",
@@ -930,11 +932,11 @@ export function DashboardPage({ view }: DashboardPageProps) {
               <ArrowLeftRight size={16} />
             </IconButton>
           </Tooltip>
-          <Tooltip title="Edit meter">
+          {canEditMeters ? <Tooltip title="Edit meter">
             <IconButton size="small" aria-label="Edit meter" onClick={(event) => { event.stopPropagation(); editMeter(row); }}>
               <Pencil size={16} />
             </IconButton>
-          </Tooltip>
+          </Tooltip> : null}
           {canDeleteCompanies && <DeleteRecordButton kind="meters" id={row.id} onDeleted={() => { setViewedMeter(null); setSelectedMeters([]); setMeterGridKey((key) => key + 1); }} />}
           <Tooltip title={row.isActive ? "Set inactive" : "Set active"}>
             <span>
@@ -2540,6 +2542,8 @@ export function DashboardPage({ view }: DashboardPageProps) {
                   <Button variant="contained" onClick={openCreateCompany}>Add New Company</Button>
                 </>
               ) : null}
+              {/* Opens the report in its own tab; it lists the signed-in user's companies, subcompanies and meters. */}
+              <Button variant="outlined" startIcon={<FileText size={18} />} onClick={() => window.open("/utility-portfolio", "_blank")}>Utility Portfolio</Button>
             </div>
           </div>
           {companyUploadNotice ? (
@@ -3839,7 +3843,7 @@ export function DashboardPage({ view }: DashboardPageProps) {
                     const pdfs = selected.filter(isPdfFile);
                     if (pdfs.length) setMeterInvoiceUpload({ files: pdfs, accountNumber: viewedMeter.accountNumber });
                   }} />
-                  <Button variant="outlined" startIcon={<Pencil size={16} />} onClick={() => { const meter = viewedMeter; setViewedMeter(null); editMeter(meter); }}>Edit Meter</Button>
+                  {canEditMeters ? <Button variant="outlined" startIcon={<Pencil size={16} />} onClick={() => { const meter = viewedMeter; setViewedMeter(null); editMeter(meter); }}>Edit Meter</Button> : null}
                   <Button onClick={() => setViewedMeter(null)}>Close</Button>
                 </div>
                 {(() => {

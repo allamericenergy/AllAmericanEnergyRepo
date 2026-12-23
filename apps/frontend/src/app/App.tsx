@@ -14,6 +14,7 @@ import { ResetPasswordPage } from "../features/auth/ResetPasswordPage";
 import { AccountPage } from "../features/account/AccountPage";
 import { InvoiceComparePage } from "../features/invoices/InvoiceComparePage";
 import { InvoiceReviewPage } from "../features/invoices/InvoiceReviewPage";
+import { UtilityPortfolioPage } from "../features/portfolio/UtilityPortfolioPage";
 
 export function App() {
   return (
@@ -24,6 +25,7 @@ export function App() {
       <Route path="/register" element={<RegisterPage />} />
       <Route element={<ProtectedRoute />}>
       <Route path="/reset-password" element={<ResetPasswordPage />} />
+      <Route path="/utility-portfolio" element={<UtilityPortfolioPage />} />
       <Route element={<AppShell />}>
         <Route path="/dashboard" element={<DashboardPage />} />
         <Route path="/organizations" element={<OrganizationsPage />} />

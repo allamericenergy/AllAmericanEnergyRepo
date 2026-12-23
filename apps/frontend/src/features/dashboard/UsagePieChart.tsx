@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 
 export interface UsagePoint {
   /** Statement date as the API sends it (ISO date or date-time). */
@@ -162,6 +162,50 @@ function MonthNav({ window }: { window: ReturnType<typeof useMonthWindow> }) {
   );
 }
 
+const PREVIOUS_YEAR_COLOR = "#dc2626";
+
+/** The same months one year earlier, lined up by position with the chart's months. */
+function usePreviousYear(points: UsagePoint[], keepNonPositive: boolean, windowMonths: number, back: number) {
+  return useMemo(() => buildMonths(points, keepNonPositive, windowMonths, true, back + 12), [points, keepNonPositive, windowMonths, back]);
+}
+
+/**
+ * Smooth curve through the points (x increasing). Each control point stays between the
+ * heights of its segment's two ends, so the curve rises and falls like hills and never
+ * overshoots a peak or dips below a valley.
+ */
+function smoothPath(points: Array<[number, number]>) {
+  if (!points.length) return "";
+  let path = `M ${points[0][0]} ${points[0][1]}`;
+  for (let index = 0; index < points.length - 1; index += 1) {
+    const [x0, y0] = points[index];
+    const [x1, y1] = points[index + 1];
+    const before = points[index - 1] ?? points[index];
+    const after = points[index + 2] ?? points[index + 1];
+    const low = Math.min(y0, y1);
+    const high = Math.max(y0, y1);
+    const clamp = (value: number) => Math.min(Math.max(value, low), high);
+    path += ` C ${x0 + (x1 - before[0]) / 6} ${clamp(y0 + (y1 - before[1]) / 6)}, ${x1 - (after[0] - x0) / 6} ${clamp(y1 - (after[1] - y0) / 6)}, ${x1} ${y1}`;
+  }
+  return path;
+}
+
+interface LegendItem { label: string; color: string; shape: "line" | "bar" }
+
+/** Chart footer: the month buttons on the left, the legend on the right. */
+function ChartFooter({ window, legend }: { window: ReturnType<typeof useMonthWindow>; legend: LegendItem[] }) {
+  return (
+    <div className="usage-chart-footer">
+      <MonthNav window={window} />
+      {legend.length ? (
+        <span className="usage-chart-legend">
+          {legend.map((item) => <span key={item.label}><i className={`usage-chart-swatch ${item.shape}`} style={{ background: item.color }} aria-hidden="true" />{item.label}</span>)}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
 /** Clean axis maximum and tick step (1, 2 or 5 × 10ⁿ) for 4–5 ticks. */
 function niceScale(max: number) {
   const rough = max / 4;
@@ -178,23 +222,36 @@ const PLOT = { left: 48, right: 8, top: 12, bottom: 34 };
 export function UsageBarChart({ points, title = "Total Usage by Month" }: { points: UsagePoint[]; title?: string }) {
   const monthWindow = useMonthWindow(points, false, USAGE_MONTHS);
   const months = useMemo(() => buildMonths(points, false, USAGE_MONTHS, true, monthWindow.back), [points, monthWindow.back]);
+  const previous = usePreviousYear(points, false, USAGE_MONTHS, monthWindow.back);
   const progress = useEntranceProgress(months);
   const [hovered, setHovered] = useState<string | null>(null);
+  // Which series the pointer is on: this year's bar or the previous year's bar.
+  const [series, setSeries] = useState<"current" | "previous">("current");
   const [tooltip, setTooltip] = useState<{ x: number; y: number } | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
 
   if (!months.length) return null;
 
-  const { step, top } = niceScale(Math.max(...months.map((month) => month.usage)));
+  const { step, top } = niceScale(Math.max(...months.map((month) => month.usage), ...previous.map((month) => month.usage)));
   const ticks = Array.from({ length: Math.round(top / step) + 1 }, (_, index) => index * step);
   const tickFormat = top >= 10_000 ? compactFormat : usageFormat;
   const plotWidth = BAR_WIDTH - PLOT.left - PLOT.right;
   const plotHeight = BAR_HEIGHT - PLOT.top - PLOT.bottom;
   const band = plotWidth / months.length;
-  const barWidth = Math.max(Math.min(band - 2, 28), 2);
+  // Previous year's usage is drawn as a second, red bar beside each month's bar.
+  const hasPrevious = previous.some((month) => month.statements > 0);
+  const barWidth = hasPrevious ? Math.max(Math.min((band - 4) / 2, 14), 2) : Math.max(Math.min(band - 2, 28), 2);
   const y = (value: number) => PLOT.top + plotHeight - (value / top) * plotHeight;
   const labelEvery = Math.ceil(months.length / USAGE_MONTHS);
-  const active = months.find((month) => month.key === hovered) ?? null;
+  const hoveredIndex = months.findIndex((month) => month.key === hovered);
+  const active = hoveredIndex >= 0 && series === "current" ? months[hoveredIndex] : null;
+  const previousActive = hoveredIndex >= 0 && series === "previous" ? previous[hoveredIndex] : undefined;
+  const pointer = (key: string, which: "current" | "previous") => (event: ReactMouseEvent<SVGElement>) => {
+    const box = wrapRef.current?.getBoundingClientRect();
+    if (box) setTooltip({ x: event.clientX - box.left, y: event.clientY - box.top });
+    setHovered(key);
+    setSeries(which);
+  };
   // The chart ends at the latest month with a statement, so that is the last usage.
   const last = months[months.length - 1];
   const range = `${MONTH_NAMES[months[0].month]} ${months[0].year} – ${MONTH_NAMES[last.month]} ${last.year}`;
@@ -219,30 +276,23 @@ export function UsageBarChart({ points, title = "Total Usage by Month" }: { poin
             </g>
           ))}
           {months.map((month, index) => {
-            const x = PLOT.left + index * band + (band - barWidth) / 2;
-            const height = (month.usage / top) * plotHeight * progress;
-            const radius = Math.min(4, barWidth / 2, height);
+            const center = PLOT.left + index * band + band / 2;
             const base = PLOT.top + plotHeight;
+            // Column with a rounded data end (top) and a square baseline.
+            const column = (left: number, usage: number) => {
+              const height = (usage / top) * plotHeight * progress;
+              if (height <= 0) return null;
+              const radius = Math.min(4, barWidth / 2, height);
+              return `M ${left} ${base} V ${base - height + radius} Q ${left} ${base - height} ${left + radius} ${base - height} H ${left + barWidth - radius} Q ${left + barWidth} ${base - height} ${left + barWidth} ${base - height + radius} V ${base} Z`;
+            };
+            const current = column(hasPrevious ? center - barWidth - 0.5 : center - barWidth / 2, month.usage);
+            const before = hasPrevious && previous[index]?.statements ? column(center + 0.5, previous[index].usage) : null;
             return (
               <g key={month.key}>
-                {height > 0 ? (
-                  <path
-                    className="usage-bar-mark"
-                    fill={BAR_COLOR}
-                    opacity={hovered && hovered !== month.key ? 0.55 : 1}
-                    // Rounded data end (top), square at the baseline.
-                    d={`M ${x} ${base} V ${base - height + radius} Q ${x} ${base - height} ${x + radius} ${base - height} H ${x + barWidth - radius} Q ${x + barWidth} ${base - height} ${x + barWidth} ${base - height + radius} V ${base} Z`}
-                  />
-                ) : null}
-                {/* Full-height hit target, wider than the bar. */}
-                <rect
-                  x={PLOT.left + index * band} y={PLOT.top} width={band} height={plotHeight} fill="transparent"
-                  onMouseMove={(event) => {
-                    const box = wrapRef.current?.getBoundingClientRect();
-                    if (box) setTooltip({ x: event.clientX - box.left, y: event.clientY - box.top });
-                    setHovered(month.key);
-                  }}
-                />
+                {/* Full-height hit target behind the bars: this year's data. */}
+                <rect x={PLOT.left + index * band} y={PLOT.top} width={band} height={plotHeight} fill="transparent" onMouseMove={pointer(month.key, "current")} />
+                {current ? <path className="usage-bar-mark" fill={BAR_COLOR} opacity={hovered && !(hovered === month.key && series === "current") ? 0.55 : 1} d={current} onMouseMove={pointer(month.key, "current")} /> : null}
+                {before ? <path className="usage-bar-mark" fill={PREVIOUS_YEAR_COLOR} opacity={hovered && !(hovered === month.key && series === "previous") ? 0.55 : 1} d={before} onMouseMove={pointer(month.key, "previous")} /> : null}
                 {index % labelEvery === 0 || index === months.length - 1 ? (
                   <text className="usage-bar-axis" x={PLOT.left + index * band + band / 2} y={BAR_HEIGHT - PLOT.bottom + 14} textAnchor="middle">
                     {MONTH_NAMES[month.month]}
@@ -261,8 +311,15 @@ export function UsageBarChart({ points, title = "Total Usage by Month" }: { poin
             {active.statements > 1 ? <span>{active.statements} statements</span> : null}
           </div>
         ) : null}
+        {previousActive && tooltip ? (
+          <div className="usage-pie-tooltip" style={tooltipPosition(tooltip, wrapRef.current)} role="status">
+            <strong className="usage-previous-tip">{previousActive.label}</strong>
+            <span>Previous year usage: {previousActive.statements ? usageFormat.format(previousActive.usage) : "No statement"}</span>
+            {previousActive.statements > 1 ? <span>{previousActive.statements} statements</span> : null}
+          </div>
+        ) : null}
       </div>
-      <MonthNav window={monthWindow} />
+      <ChartFooter window={monthWindow} legend={hasPrevious ? [{ label: "Usage", color: BAR_COLOR, shape: "bar" }, { label: "Previous year", color: PREVIOUS_YEAR_COLOR, shape: "bar" }] : []} />
     </figure>
   );
 }
@@ -280,14 +337,18 @@ const LINE_PLOT = { left: 46, right: 12, top: 10, bottom: 30 };
 export function InvoiceCostLineChart({ points, title = "Total Invoice Cost" }: { points: UsagePoint[]; title?: string }) {
   const monthWindow = useMonthWindow(points, true, LINE_MONTHS);
   const months = useMemo(() => buildMonths(points, true, LINE_MONTHS, true, monthWindow.back), [points, monthWindow.back]);
+  const previous = usePreviousYear(points, true, LINE_MONTHS, monthWindow.back);
   const progress = useEntranceProgress(months);
   const [hovered, setHovered] = useState<string | null>(null);
+  // Which series the pointer is on: this year's line or the previous year's bars.
+  const [series, setSeries] = useState<"current" | "previous">("current");
   const [tooltip, setTooltip] = useState<{ x: number; y: number } | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   // useId returns ":r0:"-style ids; strip the colons so url(#id) always resolves.
   const baseId = `cost-line-${useId().replace(/:/g, "")}`;
   const clipId = `${baseId}-clip`;
   const fillId = `${baseId}-fill`;
+  const previousFillId = `${baseId}-previous-fill`;
 
   const billed = months.filter((month) => month.statements > 0);
   if (!billed.length && !monthWindow.back) return null;
@@ -305,8 +366,9 @@ export function InvoiceCostLineChart({ points, title = "Total Invoice Cost" }: {
   }
 
   // Axis always includes 0; it extends below 0 only when a month is a net credit. ~3 ticks keep it quiet.
-  const maxValue = Math.max(0, ...billed.map((month) => month.usage));
-  const minValue = Math.min(0, ...billed.map((month) => month.usage));
+  const previousBilled = previous.filter((month) => month.statements > 0);
+  const maxValue = Math.max(0, ...billed.map((month) => month.usage), ...previousBilled.map((month) => month.usage));
+  const minValue = Math.min(0, ...billed.map((month) => month.usage), ...previousBilled.map((month) => month.usage));
   const rough = Math.max(maxValue - minValue, 1) / 2;
   const power = 10 ** Math.floor(Math.log10(rough));
   const step = [1, 2, 2.5, 5, 10].map((factor) => factor * power).find((candidate) => candidate >= rough) ?? rough;
@@ -334,7 +396,25 @@ export function InvoiceCostLineChart({ points, title = "Total Invoice Cost" }: {
   ).join(" ");
 
   const activeIndex = months.findIndex((month) => month.key === hovered);
-  const active = activeIndex >= 0 ? months[activeIndex] : null;
+  const active = activeIndex >= 0 && series === "current" ? months[activeIndex] : null;
+  const previousActive = activeIndex >= 0 && series === "previous" ? previous[activeIndex] : undefined;
+  const pointer = (key: string, which: "current" | "previous") => (event: ReactMouseEvent<SVGElement>) => {
+    const box = wrapRef.current?.getBoundingClientRect();
+    if (box) setTooltip({ x: event.clientX - box.left, y: event.clientY - box.top });
+    setHovered(key);
+    setSeries(which);
+  };
+  // Previous year: runs of consecutive months with a statement, drawn as smooth hills.
+  const previousRuns: number[][] = [];
+  previous.forEach((month, index) => {
+    if (!month.statements) return;
+    if (index > 0 && previous[index - 1].statements > 0) previousRuns[previousRuns.length - 1].push(index);
+    else previousRuns.push([index]);
+  });
+  const previousLine = previousRuns.map((run) => smoothPath(run.map((index) => [x(index), y(previous[index].usage)]))).join(" ");
+  const previousArea = previousRuns.filter((run) => run.length > 1).map((run) =>
+    `${smoothPath(run.map((index) => [x(index), y(previous[index].usage)]))} L ${x(run[run.length - 1])} ${zeroY} L ${x(run[0])} ${zeroY} Z`
+  ).join(" ");
   const latest = billed[billed.length - 1];
   const total = billed.reduce((sum, month) => sum + month.usage, 0);
   const first = months[0];
@@ -358,6 +438,10 @@ export function InvoiceCostLineChart({ points, title = "Total Invoice Cost" }: {
             <clipPath id={clipId}>
               <rect x={0} y={0} width={LINE_PLOT.left + plotWidth * progress + 6} height={LINE_HEIGHT} />
             </clipPath>
+            <linearGradient id={previousFillId} x1="0" x2="0" y1="0" y2="1">
+              <stop offset="0%" stopColor={PREVIOUS_YEAR_COLOR} stopOpacity={0.16} />
+              <stop offset="100%" stopColor={PREVIOUS_YEAR_COLOR} stopOpacity={0} />
+            </linearGradient>
             <linearGradient id={fillId} x1="0" x2="0" y1="0" y2="1">
               <stop offset="0%" stopColor={BAR_COLOR} stopOpacity={0.18} />
               <stop offset="100%" stopColor={BAR_COLOR} stopOpacity={0} />
@@ -369,30 +453,53 @@ export function InvoiceCostLineChart({ points, title = "Total Invoice Cost" }: {
               <text className="usage-line-axis" x={LINE_PLOT.left - 8} y={y(tick)} dy="0.32em" textAnchor="end">{tickFormat.format(tick)}</text>
             </g>
           ))}
+          {/* Full-height hit targets behind the drawing: anywhere else in a month shows this year's data. */}
+          {months.map((month, index) => (
+            <rect key={`hit-${month.key}`} x={LINE_PLOT.left + index * band} y={LINE_PLOT.top} width={band} height={plotHeight} fill="transparent" onMouseMove={pointer(month.key, "current")} />
+          ))}
           {active?.statements ? <line className="usage-line-crosshair" x1={x(activeIndex)} x2={x(activeIndex)} y1={LINE_PLOT.top} y2={LINE_PLOT.top + plotHeight} /> : null}
           <g clipPath={`url(#${clipId})`}>
             {areaPath ? <path d={areaPath} fill={`url(#${fillId})`} /> : null}
+            {/* Previous year's cost for the same months: a smooth red line with a soft fill under it. */}
+            {previousArea ? <path d={previousArea} fill={`url(#${previousFillId})`} pointerEvents="none" /> : null}
+            {previousLine ? <path className="usage-previous-line" d={previousLine} stroke={PREVIOUS_YEAR_COLOR} /> : null}
+            {previous.map((month, index) => month.statements ? (
+              <circle
+                key={month.key} cx={x(index)} cy={y(month.usage)}
+                r={hovered === months[index].key && series === "previous" ? 4.5 : 2.5} fill={PREVIOUS_YEAR_COLOR} pointerEvents="none"
+              />
+            ) : null)}
             <path className="usage-line-path" d={linePath} stroke={BAR_COLOR} />
             {months.map((month, index) => month.statements ? (
               <circle
                 key={month.key}
                 className="usage-line-marker"
                 cx={x(index)} cy={y(month.usage)}
-                r={hovered === month.key ? 5 : month.key === latest.key ? 4 : 3}
+                r={hovered === month.key && series === "current" ? 5 : month.key === latest.key ? 4 : 3}
                 fill={BAR_COLOR}
               />
+            ) : null)}
+            {/* The whole red line is a hover target: it shows the previous year's data for the nearest month on the line. */}
+            {previousLine ? <path d={previousLine} fill="none" stroke="transparent" strokeWidth={14} pointerEvents="stroke" onMouseMove={(event) => {
+              const box = wrapRef.current?.getBoundingClientRect();
+              if (!box) return;
+              const svgX = ((event.clientX - box.left) / box.width) * LINE_WIDTH;
+              const at = Math.min(Math.max(Math.floor((svgX - LINE_PLOT.left) / band), 0), months.length - 1);
+              const nearest = previous.map((month, index) => ({ index, month })).filter((item) => item.month.statements > 0)
+                .sort((left, right) => Math.abs(left.index - at) - Math.abs(right.index - at))[0];
+              if (nearest) pointer(months[nearest.index].key, "previous")(event);
+            }} /> : null}
+            {/* Invisible targets on the red line's points: the previous year's data. */}
+            {previous.map((month, index) => month.statements ? (
+              <circle key={`previous-point-${month.key}`} cx={x(index)} cy={y(month.usage)} r={9} fill="transparent" onMouseMove={pointer(months[index].key, "previous")} />
+            ) : null)}
+            {/* Generous invisible targets on the line's points: this year's data. */}
+            {months.map((month, index) => month.statements ? (
+              <circle key={`point-${month.key}`} cx={x(index)} cy={y(month.usage)} r={9} fill="transparent" onMouseMove={pointer(month.key, "current")} />
             ) : null)}
           </g>
           {months.map((month, index) => (
             <g key={month.key}>
-              <rect
-                x={LINE_PLOT.left + index * band} y={LINE_PLOT.top} width={band} height={plotHeight} fill="transparent"
-                onMouseMove={(event) => {
-                  const box = wrapRef.current?.getBoundingClientRect();
-                  if (box) setTooltip({ x: event.clientX - box.left, y: event.clientY - box.top });
-                  setHovered(month.key);
-                }}
-              />
               <text className={`usage-line-axis${hovered === month.key ? " active" : ""}`} x={x(index)} y={LINE_HEIGHT - LINE_PLOT.bottom + 14} textAnchor="middle">
                 {MONTH_NAMES[month.month]}
                 {month.month === 0 || index === 0 ? <tspan x={x(index)} dy="1.15em" className="usage-line-year">{month.year}</tspan> : null}
@@ -407,8 +514,15 @@ export function InvoiceCostLineChart({ points, title = "Total Invoice Cost" }: {
             {active.statements > 1 ? <span>{active.statements} statements</span> : null}
           </div>
         ) : null}
+        {previousActive && tooltip ? (
+          <div className="usage-pie-tooltip" style={tooltipPosition(tooltip, wrapRef.current)} role="status">
+            <strong className="usage-previous-tip">{previousActive.label}</strong>
+            <span>Previous year invoice cost: {previousActive.statements ? currencyFormat.format(previousActive.usage) : "No statement"}</span>
+            {previousActive.statements > 1 ? <span>{previousActive.statements} statements</span> : null}
+          </div>
+        ) : null}
       </div>
-      <MonthNav window={monthWindow} />
+      <ChartFooter window={monthWindow} legend={previousBilled.length ? [{ label: "This year", color: BAR_COLOR, shape: "line" }, { label: "Previous year", color: PREVIOUS_YEAR_COLOR, shape: "line" }] : []} />
     </figure>
   );
 }

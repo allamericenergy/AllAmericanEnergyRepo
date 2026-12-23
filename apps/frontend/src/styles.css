@@ -4346,6 +4346,38 @@ nav a:hover {
   color: #6b6a65;
 }
 
+.usage-chart-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.usage-chart-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  margin-left: auto;
+  color: #6b6a65;
+  font-size: 0.75rem;
+}
+
+.usage-chart-legend > span { display: inline-flex; align-items: center; gap: 6px; }
+.usage-chart-swatch { display: inline-block; border-radius: 2px; }
+.usage-chart-swatch.line { width: 16px; height: 3px; }
+.usage-chart-swatch.bar { width: 10px; height: 10px; }
+
+.usage-previous-line {
+  fill: none;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+
+.usage-previous-tip { color: #dc2626; }
+
 .usage-chart-nav {
   display: flex;
   justify-content: flex-start;
@@ -4646,3 +4678,37 @@ nav a:hover {
   max-height: 52vh; overflow-y: auto; padding: 8px 12px; border: 1px solid #e2e8f0; border-radius: 8px;
 }
 .invoice-service-columns-list .MuiFormControlLabel-root { margin: 0; }
+
+/* Utility Portfolio report (opens in its own tab). */
+.portfolio-page { max-width: 1400px; margin: 0 auto; padding: 24px; color: #0b0b0b; }
+.portfolio-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; }
+.portfolio-header h1 { margin: 0; font-size: 1.75rem; }
+.portfolio-header p { margin: 4px 0 0; }
+.portfolio-actions { display: flex; gap: 8px; }
+.portfolio-loading { display: flex; align-items: center; gap: 10px; }
+.portfolio-summary { display: flex; flex-wrap: wrap; gap: 12px; margin: 0 0 20px; }
+.portfolio-summary > div { min-width: 140px; padding: 10px 16px; border: 1px solid #e3e8ef; border-radius: 8px; background: #f8fafc; }
+.portfolio-summary dt { color: #64748b; font-size: 0.8125rem; }
+.portfolio-summary dd { margin: 2px 0 0; font-size: 1.5rem; font-weight: 600; }
+.portfolio-company { margin: 0 0 24px; padding: 16px 18px; border: 1px solid #e3e8ef; border-radius: 10px; background: #fff; }
+.portfolio-company h2, .portfolio-company h3 { display: flex; align-items: baseline; flex-wrap: wrap; gap: 10px; margin: 0 0 8px; color: #1683d8; }
+.portfolio-company h2 { font-size: 1.35rem; }
+.portfolio-company h3 { font-size: 1.1rem; }
+.portfolio-company h2 small, .portfolio-company h3 small { color: #64748b; font-size: 0.8125rem; font-weight: 400; }
+.portfolio-company h4 { margin: 14px 0 6px; font-size: 0.9375rem; color: #334155; }
+.portfolio-details { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px 18px; margin: 0; }
+.portfolio-details dt { color: #64748b; font-size: 0.75rem; }
+.portfolio-details dd { margin: 0; font-size: 0.875rem; overflow-wrap: anywhere; }
+.portfolio-table-wrap { overflow-x: auto; }
+.portfolio-table { width: 100%; border-collapse: collapse; font-size: 0.8125rem; }
+.portfolio-table th, .portfolio-table td { padding: 6px 10px; border-bottom: 1px solid #e3e8ef; text-align: left; white-space: nowrap; }
+.portfolio-table th { background: #f1f5f9; color: #334155; font-weight: 600; }
+.portfolio-children { margin-top: 8px; }
+.portfolio-company.depth-1, .portfolio-company.depth-2, .portfolio-company.depth-3 { margin: 12px 0 0 18px; background: #fcfcfd; }
+@media print {
+  .portfolio-actions { display: none; }
+  .portfolio-page { padding: 0; max-width: none; }
+  .portfolio-company { break-inside: avoid-page; border-color: #cbd5e1; }
+  .portfolio-table { font-size: 0.7rem; }
+  .portfolio-table th, .portfolio-table td { white-space: normal; }
+}
