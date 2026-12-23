@@ -101,7 +101,7 @@ interface MonthBar {
 }
 
 /** Usage summed per statement month, every month from first to last shown (gaps stay empty), latest MAX_MONTHS only. */
-function buildMonths(points: UsagePoint[], keepNonPositive = false, maxMonths = MAX_MONTHS, fixedSpan = false): MonthBar[] {
+function buildMonths(points: UsagePoint[], keepNonPositive = false, maxMonths = MAX_MONTHS, fixedSpan = false, endBack = 0): MonthBar[] {
   const byMonth = new Map<string, { usage: number; statements: number }>();
   for (const point of points) {
     const match = /^(\d{4})-(\d{2})/.exec(point.date);
@@ -117,13 +117,49 @@ function buildMonths(points: UsagePoint[], keepNonPositive = false, maxMonths = 
   const [firstYear, firstMonth] = keys[0].split("-").map(Number);
   const span = fixedSpan ? maxMonths : Math.min((lastYear - firstYear) * 12 + (lastMonth - firstMonth) + 1, maxMonths);
   return Array.from({ length: span }, (_, index) => {
-    const offset = lastYear * 12 + (lastMonth - 1) - (span - 1 - index);
+    const offset = lastYear * 12 + (lastMonth - 1) - endBack - (span - 1 - index);
     const year = Math.floor(offset / 12);
     const month = offset % 12;
     const key = `${year}-${String(month + 1).padStart(2, "0")}`;
     const entry = byMonth.get(key);
     return { key, label: `${MONTH_NAMES[month]} ${year}`, year, month, usage: entry?.usage ?? 0, statements: entry?.statements ?? 0 };
   });
+}
+
+/** Months from the first to the last statement month (0 when there is none). */
+function monthSpan(points: UsagePoint[], keepNonPositive: boolean) {
+  const keys = points
+    .filter((point) => Number.isFinite(point.usage) && (keepNonPositive || point.usage > 0))
+    .flatMap((point) => { const match = /^(\d{4})-(\d{2})/.exec(point.date); return match ? [Number(match[1]) * 12 + Number(match[2]) - 1] : []; });
+  return keys.length ? Math.max(...keys) - Math.min(...keys) + 1 : 0;
+}
+
+/** How far the previous / next buttons move the window, in months (one month overlaps for context). */
+const PAGE_MONTHS = 12;
+
+/** Steps a chart's 13-month window back through the older months and forward again. */
+function useMonthWindow(points: UsagePoint[], keepNonPositive: boolean, windowMonths: number) {
+  const maxBack = Math.max(0, monthSpan(points, keepNonPositive) - windowMonths);
+  const [requested, setRequested] = useState(0);
+  const back = Math.min(requested, maxBack);
+  return {
+    back,
+    canPrevious: back < maxBack,
+    canNext: back > 0,
+    previous: () => setRequested(Math.min(back + PAGE_MONTHS, maxBack)),
+    next: () => setRequested(Math.max(back - PAGE_MONTHS, 0))
+  };
+}
+
+/** Previous / next buttons shown only when there are older or newer months to see. */
+function MonthNav({ window }: { window: ReturnType<typeof useMonthWindow> }) {
+  if (!window.canPrevious && !window.canNext) return null;
+  return (
+    <span className="usage-chart-nav">
+      <button type="button" aria-label="Previous months" title="Previous months" disabled={!window.canPrevious} onClick={window.previous}>‹</button>
+      <button type="button" aria-label="Next months" title="Next months" disabled={!window.canNext} onClick={window.next}>›</button>
+    </span>
+  );
 }
 
 /** Clean axis maximum and tick step (1, 2 or 5 × 10ⁿ) for 4–5 ticks. */
@@ -140,7 +176,8 @@ const PLOT = { left: 48, right: 8, top: 12, bottom: 34 };
 
 /** Animated column chart of total usage per statement month. Single series, so no legend box. */
 export function UsageBarChart({ points, title = "Total Usage by Month" }: { points: UsagePoint[]; title?: string }) {
-  const months = useMemo(() => buildMonths(points, false, USAGE_MONTHS, true), [points]);
+  const monthWindow = useMonthWindow(points, false, USAGE_MONTHS);
+  const months = useMemo(() => buildMonths(points, false, USAGE_MONTHS, true, monthWindow.back), [points, monthWindow.back]);
   const progress = useEntranceProgress(months);
   const [hovered, setHovered] = useState<string | null>(null);
   const [tooltip, setTooltip] = useState<{ x: number; y: number } | null>(null);
@@ -168,7 +205,7 @@ export function UsageBarChart({ points, title = "Total Usage by Month" }: { poin
       <figcaption className="usage-line-header">
         <span className="usage-line-title">{title}<span className="usage-line-range">{range}</span></span>
         <span className="usage-line-stats">
-          <span><small>Latest</small>{usageFormat.format(last.usage)}</span>
+          <span><small>{monthWindow.back ? last.label : "Latest"}</small>{last.statements ? usageFormat.format(last.usage) : "–"}</span>
           <span><small>{USAGE_MONTHS}-mo total</small>{usageFormat.format(total)}</span>
         </span>
       </figcaption>
@@ -225,6 +262,7 @@ export function UsageBarChart({ points, title = "Total Usage by Month" }: { poin
           </div>
         ) : null}
       </div>
+      <MonthNav window={monthWindow} />
     </figure>
   );
 }
@@ -240,7 +278,8 @@ const LINE_PLOT = { left: 46, right: 12, top: 10, bottom: 30 };
 
 /** Compact animated line of total invoice cost for the 13 months (same month last year through) ending at the latest statement. Months with no statement break the line. */
 export function InvoiceCostLineChart({ points, title = "Total Invoice Cost" }: { points: UsagePoint[]; title?: string }) {
-  const months = useMemo(() => buildMonths(points, true, LINE_MONTHS, true), [points]);
+  const monthWindow = useMonthWindow(points, true, LINE_MONTHS);
+  const months = useMemo(() => buildMonths(points, true, LINE_MONTHS, true, monthWindow.back), [points, monthWindow.back]);
   const progress = useEntranceProgress(months);
   const [hovered, setHovered] = useState<string | null>(null);
   const [tooltip, setTooltip] = useState<{ x: number; y: number } | null>(null);
@@ -251,7 +290,19 @@ export function InvoiceCostLineChart({ points, title = "Total Invoice Cost" }: {
   const fillId = `${baseId}-fill`;
 
   const billed = months.filter((month) => month.statements > 0);
-  if (!billed.length) return null;
+  if (!billed.length && !monthWindow.back) return null;
+  // A stretch of months with no statements still shows the buttons, so older or newer months stay reachable.
+  if (!billed.length) {
+    return (
+      <figure className="usage-chart usage-line-card" aria-label={title}>
+        <figcaption className="usage-line-header">
+          <span className="usage-line-title">{title}<span className="usage-line-range">{MONTH_NAMES[months[0].month]} {months[0].year} – {MONTH_NAMES[months[months.length - 1].month]} {months[months.length - 1].year}</span></span>
+        </figcaption>
+        <p className="muted">No statements in these months.</p>
+        <MonthNav window={monthWindow} />
+      </figure>
+    );
+  }
 
   // Axis always includes 0; it extends below 0 only when a month is a net credit. ~3 ticks keep it quiet.
   const maxValue = Math.max(0, ...billed.map((month) => month.usage));
@@ -295,7 +346,7 @@ export function InvoiceCostLineChart({ points, title = "Total Invoice Cost" }: {
       <figcaption className="usage-line-header">
         <span className="usage-line-title">{title}<span className="usage-line-range">{range}</span></span>
         <span className="usage-line-stats">
-          <span><small>Latest</small>{currencyFormat.format(latest.usage)}</span>
+          <span><small>{monthWindow.back ? latest.label : "Latest"}</small>{currencyFormat.format(latest.usage)}</span>
           <span><small>13-mo total</small>{wholeCurrencyFormat.format(total)}</span>
         </span>
       </figcaption>
@@ -357,6 +408,7 @@ export function InvoiceCostLineChart({ points, title = "Total Invoice Cost" }: {
           </div>
         ) : null}
       </div>
+      <MonthNav window={monthWindow} />
     </figure>
   );
 }

@@ -4326,6 +4326,30 @@ nav a:hover {
   color: #6b6a65;
 }
 
+.usage-chart-nav {
+  display: flex;
+  justify-content: flex-start;
+  gap: 2px;
+  margin-top: 2px;
+}
+
+.usage-chart-nav button {
+  width: 1.7rem;
+  height: 1.7rem;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #0b0b0b;
+  font-size: 1.3rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.usage-chart-nav button:hover:not(:disabled) { background: #f1f5f9; }
+.usage-chart-nav button:focus-visible { outline: 2px solid #2563eb; outline-offset: -2px; }
+.usage-chart-nav button:disabled { color: #b8b6ae; cursor: default; }
+
 .usage-line-grid {
   stroke: #efeee9;
   stroke-width: 1;
