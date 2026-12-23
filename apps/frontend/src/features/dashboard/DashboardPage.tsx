@@ -131,6 +131,8 @@ export function DashboardPage({ view }: DashboardPageProps) {
   const [meterFormMode, setMeterFormMode] = useState<"create" | "edit">("create");
   const [viewedMeter, setViewedMeter] = useState<MeterRow | null>(null);
   const [viewedInvoice, setViewedInvoice] = useState<MeterInvoiceRow | null>(null);
+  // The meter view's related contracts open from a button beside the invoice list title.
+  const [isMeterContractsOpen, setIsMeterContractsOpen] = useState(false);
   useEffect(() => setViewedInvoice(null), [viewedMeter?.id]);
   // Upload Invoices (meter view): PDFs picked for ExtractPDF + account number check.
   const meterInvoiceInput = useRef<HTMLInputElement | null>(null);
@@ -494,6 +496,7 @@ export function DashboardPage({ view }: DashboardPageProps) {
   });
   function viewContract(contract: ContractRow) {
     window.focus();
+    setIsMeterContractsOpen(false);
     setViewedMeter(null);
     setContractTray(false);
     setViewedContract(contract);
@@ -3821,6 +3824,7 @@ export function DashboardPage({ view }: DashboardPageProps) {
                     <span className={`status-badge company-header-status ${viewedMeter.isActive ? "active" : "inactive"}`}>{viewedMeter.isActive ? "Active" : "Inactive"}</span>
                   </p>
                 </div>
+                <div className="meter-view-actions-column">
                 <div className="company-account-actions">
                   <Button variant="outlined" startIcon={<ArrowLeftRight size={16} />} onClick={() => openInvoiceCompare({
                     type: invoiceTypeForProduct(viewedMeter.product), accountNumber: viewedMeter.accountNumber, companyId: viewedMeter.companyId, companyName: viewedMeterCompanyLabel
@@ -3838,13 +3842,22 @@ export function DashboardPage({ view }: DashboardPageProps) {
                   <Button variant="outlined" startIcon={<Pencil size={16} />} onClick={() => { const meter = viewedMeter; setViewedMeter(null); editMeter(meter); }}>Edit Meter</Button>
                   <Button onClick={() => setViewedMeter(null)}>Close</Button>
                 </div>
+                {(() => {
+                  const rate = viewedMeter.rate == null || String(viewedMeter.rate).trim() === "" ? "" : lookupName(viewedMeter.rate, meterLookups.data?.rates);
+                  const type = viewedMeter.type?.trim() ?? "";
+                  return rate || type ? <p className="meter-view-rate">
+                    {rate ? <span>Rate: <strong>{rate}</strong></span> : null}
+                    {type ? <span>Type: <strong>{type}</strong></span> : null}
+                  </p> : null;
+                })()}
+                </div>
               </div>
               {meterInvoiceUploadError ? <Alert severity="error" onClose={() => setMeterInvoiceUploadError("")} sx={{ mb: 2 }}>{meterInvoiceUploadError}</Alert> : null}
               <div className={`company-account-layout contract-account-layout${meterTray ? "" : " company-account-layout-collapsed"}`}>
                 <div className="company-account-side">
                   <div className="company-account-tray" role="group" aria-label="Meter details">
-                    <Tooltip title={`${meterTray ? "Hide" : "Show"} Meter Information, Service & Usage, and Notes`}>
-                      <IconButton size="small" aria-label={`${meterTray ? "Hide" : "Show"} Meter Information, Service & Usage, and Notes`} aria-expanded={meterTray} aria-controls="meter-tray-info meter-tray-service meter-tray-notes" color={meterTray ? "primary" : "default"} onClick={() => setMeterTray((current) => !current)}>
+                    <Tooltip title={`${meterTray ? "Hide" : "Show"} Meter Information, Address, and Notes`}>
+                      <IconButton size="small" aria-label={`${meterTray ? "Hide" : "Show"} Meter Information, Address, and Notes`} aria-expanded={meterTray} aria-controls="meter-tray-info meter-tray-service meter-tray-notes" color={meterTray ? "primary" : "default"} onClick={() => setMeterTray((current) => !current)}>
                         {meterTray ? <PanelLeftClose size={20} /> : <Activity size={20} />}
                       </IconButton>
                     </Tooltip>
@@ -3867,21 +3880,13 @@ export function DashboardPage({ view }: DashboardPageProps) {
                       <dt>Account Number</dt><dd>{viewedMeter.accountNumberSize === 0 ? "NO" : viewedMeter.accountNumber ?? "-"}</dd>
                       <dt>Service Ref/POD</dt><dd>{viewedMeter.serviceRefSize === 0 ? "NO" : viewedMeter.serviceRefPod ?? "-"}</dd>
                       <dt>Name Key</dt><dd>{viewedMeter.nameKey ?? "-"}</dd>
-                      <dt>Type</dt><dd>{viewedMeter.type ?? "-"}</dd>
-                      <dt>Rate</dt><dd>{viewedMeter.rate == null || String(viewedMeter.rate).trim() === "" ? "-" : lookupName(viewedMeter.rate, meterLookups.data?.rates)}</dd>
                     </dl>
                   </section>
                   <section id="meter-tray-service" className="account-card" hidden={!meterTray}>
-                    <h2><Activity size={16} />Service &amp; Usage</h2>
+                    <h2><Activity size={16} />Address</h2>
                     <dl className="account-info-list">
                       <dt>Address</dt><dd>{viewedMeter.serviceAddress ?? "-"}</dd>
                       <dt>City / State / Zip</dt><dd>{[viewedMeter.city, viewedMeter.state, viewedMeter.zip].filter(Boolean).join(", ") || "-"}</dd>
-                      <dt>Utility</dt><dd>{viewedMeter.utility ?? "-"}</dd>
-                      <dt>Product</dt><dd>{viewedMeter.product ?? "-"}</dd>
-                      <dt>Status</dt><dd>{viewedMeter.status ?? "-"}</dd>
-                      <dt>Demand</dt><dd>{viewedMeter.demand ?? "-"}</dd>
-                      <dt>Annual Usage</dt><dd>{viewedMeter.annualUsage ?? "-"}</dd>
-                      <dt>Load Profile</dt><dd>{viewedMeter.loadProfile ?? "-"}</dd>
                     </dl>
                   </section>
                   <section id="meter-tray-notes" className="account-card notes-card" hidden={!meterTray}>
@@ -3906,7 +3911,12 @@ export function DashboardPage({ view }: DashboardPageProps) {
                     ) : null}
                   </div>
                   <section className="account-data-panel">
-                    <div className="account-data-title"><h2>Related Invoice List</h2></div>
+                    <div className="account-data-title">
+                      <h2>Related Invoice List</h2>
+                      <Button size="small" variant="outlined" startIcon={<FileText size={16} />} onClick={() => setIsMeterContractsOpen(true)}>
+                        Related Contracts ({viewedMeterContracts.isLoading ? "…" : viewedMeterContracts.isError ? "-" : viewedMeterContracts.data?.total ?? 0})
+                      </Button>
+                    </div>
                     <p className="contract-view-caption">
                       {meterInvoiceTableLabel ? `${meterInvoiceTableLabel} utility invoices for meter ${viewedMeter.meter ?? ""}` : "Utility invoices for this meter"}
                       {(viewedMeterInvoices.data?.data.length ?? 0) > MAX_METER_INVOICE_ROWS ? ` · showing latest ${MAX_METER_INVOICE_ROWS} of ${viewedMeterInvoices.data?.data.length}` : ""}
@@ -3914,7 +3924,7 @@ export function DashboardPage({ view }: DashboardPageProps) {
                     {viewedMeterInvoices.isLoading ? <p className="contract-view-message muted" role="status">Loading related invoices...</p> : viewedMeterInvoices.isError ? (
                       <Alert severity="error" className="contract-view-message" action={<Button color="inherit" size="small" onClick={() => void viewedMeterInvoices.refetch()}>Retry</Button>}>Unable to load related invoices.</Alert>
                     ) : viewedMeterInvoices.data?.data.length ? (
-                      <div className="contract-grid-wrap"><IntiliGrid key={`invoices-${viewedMeter.id}`} exportFileName="meter-invoices" columns={meterInvoiceColumns} rows={viewedMeterInvoiceRows} onRowClick={setViewedInvoice} /></div>
+                      <div className="contract-grid-wrap" style={{ height: meterInvoiceGridHeight(viewedMeterInvoiceRows.length) }}><IntiliGrid key={`invoices-${viewedMeter.id}`} initialPageSize={50} exportFileName="meter-invoices" columns={meterInvoiceColumns} rows={viewedMeterInvoiceRows} onRowClick={setViewedInvoice} /></div>
                     ) : (
                       <div className="contract-view-empty">
                         <FileText size={28} aria-hidden="true" />
@@ -3927,20 +3937,24 @@ export function DashboardPage({ view }: DashboardPageProps) {
                       </div>
                     )}
                   </section>
-                  <section className="account-data-panel">
-                    <div className="account-data-title"><h2>Related Contract List</h2></div>
-                    <p className="contract-view-caption">Contracts linked to this meter</p>
-                    {viewedMeterContracts.isLoading ? <p className="contract-view-message muted" role="status">Loading related contracts...</p> : viewedMeterContracts.isError ? (
-                      <Alert severity="error" className="contract-view-message" action={<Button color="inherit" size="small" onClick={() => void viewedMeterContracts.refetch()}>Retry</Button>}>Unable to load related contracts.</Alert>
-                    ) : viewedMeterContracts.data?.data.length ? (
-                      <div className="contract-grid-wrap"><IntiliGrid key={viewedMeter.id} exportFileName="meter-contracts" columns={contractColumns} rows={viewedMeterContracts.data.data} onRowClick={viewContract} /></div>
-                    ) : <div className="contract-view-empty"><FileText size={28} aria-hidden="true" /><strong>No linked contracts</strong><p>Contracts assigned to this meter will appear here.</p></div>}
-                  </section>
                 </div>
               </div>
             </>
           ) : null}
         </DialogContent>
+      </Dialog>
+
+      <Dialog open={isMeterContractsOpen && Boolean(viewedMeter)} onClose={() => setIsMeterContractsOpen(false)} fullWidth maxWidth="lg" aria-labelledby="meter-contracts-title">
+        <DialogTitle id="meter-contracts-title">Related Contracts{viewedMeter ? ` · Meter ${viewedMeter.meter || viewedMeter.accountNumber || viewedMeter.id}` : ""}</DialogTitle>
+        <DialogContent>
+          <p className="contract-view-caption">Contracts linked to this meter</p>
+          {viewedMeterContracts.isLoading ? <p className="contract-view-message muted" role="status">Loading related contracts...</p> : viewedMeterContracts.isError ? (
+            <Alert severity="error" className="contract-view-message" action={<Button color="inherit" size="small" onClick={() => void viewedMeterContracts.refetch()}>Retry</Button>}>Unable to load related contracts.</Alert>
+          ) : viewedMeterContracts.data?.data.length ? (
+            <div className="contract-grid-wrap"><IntiliGrid key={`meter-contracts-${viewedMeter?.id}`} exportFileName="meter-contracts" columns={contractColumns} rows={viewedMeterContracts.data.data} onRowClick={viewContract} /></div>
+          ) : <div className="contract-view-empty"><FileText size={28} aria-hidden="true" /><strong>No linked contracts</strong><p>Contracts assigned to this meter will appear here.</p></div>}
+        </DialogContent>
+        <DialogActions><Button onClick={() => setIsMeterContractsOpen(false)}>Close</Button></DialogActions>
       </Dialog>
 
       {viewedInvoice && viewedMeter ? (
@@ -5186,6 +5200,9 @@ function shortenFileName(fileName: string, maximumLength = 20) {
 }
 
 const MAX_METER_INVOICE_ROWS = 50;
+
+/** Box height that fits every invoice row on the page: header 48px, rows 44px each, plus toolbar, footer and scrollbar. */
+const meterInvoiceGridHeight = (rows: number) => Math.max(250, 180 + 44 * Math.min(rows, MAX_METER_INVOICE_ROWS));
 
 /** PDF document icon: a page with a folded corner and a red "PDF" label. */
 function PdfIcon({ size = 22 }: { size?: number }) {
