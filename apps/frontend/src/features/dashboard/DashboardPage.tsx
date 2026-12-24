@@ -4130,6 +4130,11 @@ export function CompanyDocumentsPage() {
     return () => URL.revokeObjectURL(objectUrl);
   }, [selectedFile.data]);
 
+  // An opened document always starts at the top of the page.
+  useEffect(() => {
+    if (selectedFileId) window.scrollTo({ top: 0 });
+  }, [selectedFileId]);
+
   function selectFile(node: DocumentNode) {
     setShowDocuments(false);
     setSearchParams({ fileId: node.id, fileName: node.name });
