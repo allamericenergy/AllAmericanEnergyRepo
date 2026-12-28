@@ -4724,3 +4724,5 @@ nav a:hover {
 .member-upload-table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
 .member-upload-table th, .member-upload-table td { padding: 0.45rem 0.6rem; text-align: left; border-bottom: 1px solid #e5e7eb; white-space: nowrap; }
 .member-upload-table th { font-weight: 700; color: #475569; }
+
+.member-upload-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }

@@ -137,17 +137,25 @@ function MemberBillUploadsTodo() {
   });
   const [loadingId, setLoadingId] = useState("");
   const [error, setError] = useState("");
-  const [active, setActive] = useState<{ upload: MemberBillUpload; file: File } | null>(null);
+  const [active, setActive] = useState<{ files: File[]; uploads: Map<File, MemberBillUpload> } | null>(null);
+  const [selected, setSelected] = useState<string[]>([]);
   const rows = uploads.data?.data ?? [];
+  const selectedRows = rows.filter((row) => selected.includes(row.id));
+  const allSelected = rows.length > 0 && selectedRows.length === rows.length;
 
-  async function openUpload(upload: MemberBillUpload) {
+  async function openUploads(list: MemberBillUpload[]) {
+    if (!list.length) return;
     setError("");
-    setLoadingId(upload.id);
+    setLoadingId(list.length === 1 ? list[0].id : "multiple");
     try {
-      const response = await api.get(`/reports/sharepoint-files/${encodeURIComponent(upload.sharePointItemId)}/content`, { responseType: "blob" });
-      setActive({ upload, file: new File([response.data as Blob], upload.fileName, { type: "application/pdf" }) });
-    } catch (loadError) {
-      setError(requestError(loadError) ?? "Unable to open the uploaded file from SharePoint.");
+      const results = await Promise.allSettled(list.map(async (upload) => {
+        const response = await api.get(`/reports/sharepoint-files/${encodeURIComponent(upload.sharePointItemId)}/content`, { responseType: "blob" });
+        return { upload, file: new File([response.data as Blob], upload.fileName, { type: "application/pdf" }) };
+      }));
+      const loaded = results.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
+      const failed = results.length - loaded.length;
+      if (failed) setError(`Unable to open ${failed} of ${results.length} file(s) from SharePoint.`);
+      if (loaded.length) setActive({ files: loaded.map((entry) => entry.file), uploads: new Map(loaded.map((entry) => [entry.file, entry.upload])) });
     } finally {
       setLoadingId("");
     }
@@ -156,6 +164,7 @@ function MemberBillUploadsTodo() {
   async function markProcessed(upload: MemberBillUpload) {
     try {
       await api.post(`/reports/member-bill-uploads/${upload.id}/processed`, {});
+      setSelected((current) => current.filter((id) => id !== upload.id));
       await queryClient.invalidateQueries({ queryKey: ["member-bill-uploads"] });
       await queryClient.invalidateQueries({ queryKey: ["activity-unread-counts"] });
     } catch (processError) {
@@ -165,31 +174,40 @@ function MemberBillUploadsTodo() {
 
   return (
     <section className="panel activity-list-panel">
-      <h2>Member bill uploads</h2>
+      <div className="member-upload-heading">
+        <h2>Member bill uploads</h2>
+        {rows.length ? <Button size="small" variant="contained" disabled={!selectedRows.length || Boolean(loadingId) || Boolean(active)} onClick={() => void openUploads(selectedRows)}>
+          {loadingId === "multiple" ? "Opening..." : `Upload selected (${selectedRows.length})`}
+        </Button> : null}
+      </div>
       {error ? <Alert severity="error" onClose={() => setError("")}>{error}</Alert> : null}
       {uploads.isError ? <Alert severity="error">{requestError(uploads.error) ?? "Unable to load member bill uploads."}</Alert> : null}
       {!rows.length && !uploads.isLoading ? <p className="muted">No member bills are waiting to be processed.</p> : null}
       {rows.length ? (
         <div className="member-upload-table-wrap">
           <table className="member-upload-table">
-            <thead><tr><th>File name</th><th>Company</th><th>Uploaded by</th><th>Email</th><th>Uploaded date</th><th /></tr></thead>
+            <thead><tr><th><Checkbox size="small" checked={allSelected} indeterminate={Boolean(selectedRows.length) && !allSelected} aria-label="Select all uploads"
+                onChange={() => setSelected(allSelected ? [] : rows.map((row) => row.id))} /></th><th>File name</th><th>Company</th><th>Uploaded by</th><th>Email</th><th>Uploaded date</th><th /></tr></thead>
             <tbody>
               {rows.map((upload) => (
                 <tr key={upload.id}>
+                  <td><Checkbox size="small" checked={selected.includes(upload.id)} aria-label={`Select ${upload.fileName}`}
+                    onChange={() => setSelected((current) => current.includes(upload.id) ? current.filter((id) => id !== upload.id) : [...current, upload.id])} /></td>
                   <td>{upload.fileName}</td>
                   <td>{upload.companyName ?? "-"}</td>
                   <td>{upload.uploadedByName}</td>
                   <td>{upload.uploadedByEmail}</td>
                   <td>{new Date(upload.uploadedOn).toLocaleString()}</td>
-                  <td><Button size="small" variant="contained" disabled={Boolean(loadingId) || Boolean(active)} onClick={() => void openUpload(upload)}>{loadingId === upload.id ? "Opening..." : "Upload"}</Button></td>
+                  <td><Button size="small" variant="contained" disabled={Boolean(loadingId) || Boolean(active)} onClick={() => void openUploads([upload])}>{loadingId === upload.id ? "Opening..." : "Upload"}</Button></td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       ) : null}
-      {active ? <MeterInvoiceUploadDialog files={[active.file]} meterAccountNumber={null} anyMeter
-        onClose={() => setActive(null)} onSaved={() => void markProcessed(active.upload)} /> : null}
+      {active ? <MeterInvoiceUploadDialog files={active.files} meterAccountNumber={null} anyMeter
+        onClose={() => setActive(null)}
+        onSaved={(file) => { const upload = file ? active.uploads.get(file) : undefined; if (upload) void markProcessed(upload); }} /> : null}
     </section>
   );
 }

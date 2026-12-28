@@ -84,7 +84,8 @@ export function MeterInvoiceUploadDialog({ files, meterAccountNumber, anyMeter, 
   /** Not opened from a meter: an account number found in the meter list counts as matching. */
   anyMeter?: boolean;
   onClose: () => void;
-  onSaved: () => void;
+  /** Called when a bill is saved, with the PDF it came from. */
+  onSaved: (file?: File) => void;
 }) {
   const [items, setItems] = useState<UploadItem[]>([]);
   const [running, setRunning] = useState(false);
@@ -185,7 +186,7 @@ export function MeterInvoiceUploadDialog({ files, meterAccountNumber, anyMeter, 
       setSaves((current) => ({ ...current, [id]: {
         status: "inserted", message: `Saved to ${saveResult.table} (Invoice ID ${saveResult.invoiceId}).`, fileUpload: upload
       } }));
-      onSaved();
+      onSaved(item.file);
     };
     openInvoiceReview({
       fileName: item.file.name, label: row.meterLabel || undefined, billType: result.billType, bill: result.bill,
@@ -226,7 +227,7 @@ export function MeterInvoiceUploadDialog({ files, meterAccountNumber, anyMeter, 
         const result = data.data[index];
         return result?.status === "inserted" ? [{ row, result }] : [];
       });
-      if (inserted.length) onSaved();
+      for (const file of new Set(inserted.map(({ row }) => row.item.file))) onSaved(file);
       // Each PDF goes once to its company's UtilityBills/<product> folder, even
       // when it holds several meters; every meter row shows the outcome.
       const byFile = new Map<File, typeof inserted>();
