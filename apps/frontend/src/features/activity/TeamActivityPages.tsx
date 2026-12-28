@@ -157,6 +157,7 @@ function MemberBillUploadsTodo() {
     try {
       await api.post(`/reports/member-bill-uploads/${upload.id}/processed`, {});
       await queryClient.invalidateQueries({ queryKey: ["member-bill-uploads"] });
+      await queryClient.invalidateQueries({ queryKey: ["activity-unread-counts"] });
     } catch (processError) {
       setError(requestError(processError) ?? "The invoice was saved, but the upload could not be marked processed.");
     }
