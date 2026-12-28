@@ -67,7 +67,7 @@ function serverMessage(cause: unknown, fallback: string) {
 }
 
 const accountText: Record<AccountCheck, { severity: "success" | "warning" | "error"; text: string }> = {
-  matches: { severity: "success", text: "Account number matches this meter." },
+  matches: { severity: "success", text: "Account number exists in the meter list." },
   otherMeter: { severity: "warning", text: "Account number exists in the meter list, but not on this meter." },
   notFound: { severity: "error", text: "Account number does not exist in the meter list." },
   missing: { severity: "error", text: "No account number was found on the bill." },
@@ -78,9 +78,11 @@ const accountText: Record<AccountCheck, { severity: "success" | "warning" | "err
  * Upload Invoices from the meter view: runs ExtractPDF on each PDF, then checks
  * the bill's account number against this meter and the meter list.
  */
-export function MeterInvoiceUploadDialog({ files, meterAccountNumber, onClose, onSaved }: {
+export function MeterInvoiceUploadDialog({ files, meterAccountNumber, anyMeter, onClose, onSaved }: {
   files: File[];
   meterAccountNumber: string | null | undefined;
+  /** Not opened from a meter: an account number found in the meter list counts as matching. */
+  anyMeter?: boolean;
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -111,7 +113,7 @@ export function MeterInvoiceUploadDialog({ files, meterAccountNumber, onClose, o
     if (normalizeAccount(value) === normalizeAccount(meterAccountNumber) && normalizeAccount(value)) return "matches";
     try {
       const { data } = await api.get<{ exists: boolean }>("/reports/meters/check-duplicate", { params: { field: "accountNumber", value }, signal });
-      return data.exists ? "otherMeter" : "notFound";
+      return data.exists ? (anyMeter ? "matches" : "otherMeter") : "notFound";
     } catch {
       return "unknown";
     }

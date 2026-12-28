@@ -141,8 +141,29 @@ export function DashboardPage({ view }: DashboardPageProps) {
   // Kept outside the meter view so processing continues (minimised) if the meter view closes.
   const [meterInvoiceUpload, setMeterInvoiceUpload] = useState<{ files: File[]; accountNumber: string | null | undefined } | null>(null);
   const [meterInvoiceUploadError, setMeterInvoiceUploadError] = useState("");
+  const [meterInvoiceUploadNotice, setMeterInvoiceUploadNotice] = useState("");
   const queryClient = useQueryClient();
-  useEffect(() => setMeterInvoiceUploadError(""), [viewedMeter?.id]);
+  useEffect(() => { setMeterInvoiceUploadError(""); setMeterInvoiceUploadNotice(""); }, [viewedMeter?.id]);
+  // Members do not extract bills: the PDFs go to the company's Bills folder for the SuperAdmin to process.
+  async function submitMemberMeterBills(files: File[], companyId: number) {
+    setMeterInvoiceUploadError("");
+    setMeterInvoiceUploadNotice("");
+    const sent: string[] = [];
+    const failed: string[] = [];
+    for (const file of files) {
+      const problem = await pdfFileProblem(file);
+      if (problem) { failed.push(problem); window.alert(problem); continue; }
+      if (file.size > 15 * 1024 * 1024) { failed.push(`${file.name} is larger than 15 MB.`); continue; }
+      try {
+        await api.post("/reports/member-bills", { companyId, file: { name: file.name, contentType: "application/pdf", contentBase64: await fileToBase64(file) } });
+        sent.push(file.name);
+      } catch (error) {
+        failed.push(`${file.name}: ${billProcessingError(error) ?? "upload failed."}`);
+      }
+    }
+    if (sent.length) setMeterInvoiceUploadNotice("Files sent to All American Energy for processing.");
+    if (failed.length) setMeterInvoiceUploadError(failed.join(" "));
+  }
   const [meterTray, setMeterTray] = useState(false);
   const [editingMeterId, setEditingMeterId] = useState<MeterRow["id"] | null>(null);
   const [savingMeter, setSavingMeter] = useState(false);
@@ -181,10 +202,8 @@ export function DashboardPage({ view }: DashboardPageProps) {
   const [billFile, setBillFile] = useState<File | null>(null);
   const [billUploadError, setBillUploadError] = useState("");
   const [billUploadNotice, setBillUploadNotice] = useState("");
-  const [billExtractionResult, setBillExtractionResult] = useState<BillExtractionResult | null>(null);
   const [isUploadingBill, setIsUploadingBill] = useState(false);
-  const [isExtractingBillWithOpenAi, setIsExtractingBillWithOpenAi] = useState(false);
-  const isBillProcessing = isUploadingBill || isExtractingBillWithOpenAi;
+  const isBillProcessing = isUploadingBill;
 
   useEffect(() => {
     if (!contractAvailabilityNotice) return;
@@ -624,13 +643,15 @@ export function DashboardPage({ view }: DashboardPageProps) {
     };
     return { meterCostPoints: pointsFor(columnKey("totalinvoicecost"), false), meterUsagePoints: pointsFor(columnKey("totalusage"), true) };
   }, [viewedMeterInvoices.data]);
-  // "Parent.Company" for a subcompany's meter, else just the company name (no list markers).
-  const viewedMeterCompanyLabel = useMemo(() => {
-    if (!viewedMeter) return "";
+  // The meter's company name (no list markers) and, for a subcompany's meter, its parent company.
+  const viewedMeterCompanyInfo = useMemo(() => {
+    if (!viewedMeter) return { name: "", parentId: null as string | null, parentName: "" };
     const company = (companies.data?.data ?? []).find((item) => String(item.id) === String(viewedMeter.companyId));
     const name = company?.companyName ?? viewedMeter.companyName?.replace(/^(?:[▾↳]\s*)?(?:(?:Parent|Child)\s*·\s*)?/, "") ?? "";
-    return company?.parentCompanyName ? `${company.parentCompanyName}.${name}` : name;
+    return { name, parentId: company?.parentCompanyId == null ? null : String(company.parentCompanyId), parentName: company?.parentCompanyName ?? "" };
   }, [companies.data?.data, viewedMeter]);
+  // "Parent.Company" for the meter heading and compare links.
+  const viewedMeterCompanyLabel = viewedMeterCompanyInfo.parentName ? `${viewedMeterCompanyInfo.parentName}.${viewedMeterCompanyInfo.name}` : viewedMeterCompanyInfo.name;
   const meterInvoiceTableLabel =viewedMeterInvoices.data?.table?.replace(/^tbl_|_UtilityInvoices$/g, "") ?? "";
   function viewMeter(meter: MeterRow) {
     window.focus();
@@ -1035,14 +1056,15 @@ export function DashboardPage({ view }: DashboardPageProps) {
     reader.readAsDataURL(file);
   }
 
-  function selectBillFile(file: File | null) {
+  async function selectBillFile(file: File | null) {
     setBillUploadError("");
     setBillUploadNotice("");
-    setBillExtractionResult(null);
     if (!file) return setBillFile(null);
-    if (!file.name.toLowerCase().endsWith(".pdf") || (file.type && file.type !== "application/pdf")) {
+    const problem = await pdfFileProblem(file);
+    if (problem) {
       setBillFile(null);
-      setBillUploadError("Only PDF bill files are accepted.");
+      setBillUploadError(problem);
+      window.alert(problem);
       if (billFileInput.current) billFileInput.current.value = "";
       return;
     }
@@ -1055,47 +1077,23 @@ export function DashboardPage({ view }: DashboardPageProps) {
   }
 
   async function uploadMemberBill() {
-    if (!billCompanyId || !billFile || isUploadingBill || isExtractingBillWithOpenAi) return;
+    if (!billCompanyId || !billFile || isUploadingBill) return;
     setBillUploadError("");
     setBillUploadNotice("");
     setIsUploadingBill(true);
     try {
-      const ocrForm = new FormData();
-      ocrForm.append("pdf", billFile, billFile.name);
-      const ocrResponse = await api.post<BillExtractionResult>("/pdf/extract-azure", ocrForm);
-      setBillExtractionResult(ocrResponse.data);
-
       const contentBase64 = await fileToBase64(billFile);
       await api.post("/reports/member-bills", {
         companyId: billCompanyId,
         file: { name: billFile.name, contentType: billFile.type || "application/octet-stream", contentBase64 }
       });
-      setBillUploadNotice(`${billFile.name} was processed and uploaded to the company's SharePoint Bills folder.`);
+      setBillUploadNotice("Files sent to All American Energy for processing.");
       setBillFile(null);
       if (billFileInput.current) billFileInput.current.value = "";
     } catch (error) {
       setBillUploadError(billProcessingError(error) ?? "Unable to process or upload the bill.");
     } finally {
       setIsUploadingBill(false);
-    }
-  }
-
-  async function extractBillWithOpenAi() {
-    if (!billFile || isExtractingBillWithOpenAi || isUploadingBill) return;
-    setBillUploadError("");
-    setBillUploadNotice("");
-    setBillExtractionResult(null);
-    setIsExtractingBillWithOpenAi(true);
-    try {
-      const form = new FormData();
-      form.append("pdf", billFile, billFile.name);
-      const response = await api.post<BillExtractionResult>("/pdf/extract-openai", form);
-      setBillExtractionResult(response.data);
-      setBillUploadNotice(`${billFile.name} was processed with Azure OpenAI. Review the extracted data below.`);
-    } catch (error) {
-      setBillUploadError(billProcessingError(error) ?? "Unable to extract the bill with Azure OpenAI.");
-    } finally {
-      setIsExtractingBillWithOpenAi(false);
     }
   }
 
@@ -2342,7 +2340,6 @@ export function DashboardPage({ view }: DashboardPageProps) {
                   setBillCompanyId(Number(event.target.value));
                   setBillUploadError("");
                   setBillUploadNotice("");
-                  setBillExtractionResult(null);
                 }}
                 sx={{ minWidth: 260 }}
               >
@@ -2387,50 +2384,16 @@ export function DashboardPage({ view }: DashboardPageProps) {
                 <span className="member-bill-processing-dot dot-three" />
               </div>
               <div>
-                <strong>{isExtractingBillWithOpenAi ? "Extracting bill with Azure OpenAI" : "Processing and uploading bill"}</strong>
-                <p>{isExtractingBillWithOpenAi ? "Reading the PDF and preparing structured bill data…" : "Running OCR, extracting bill data, and saving the PDF to SharePoint…"}</p>
+                <strong>Uploading bill</strong>
+                <p>Saving the PDF to the company's Bills folder in SharePoint…</p>
               </div>
             </div>
           ) : null}
           {billUploadError ? <Alert severity="error" onClose={() => setBillUploadError("")}>{billUploadError}</Alert> : null}
           {billUploadNotice ? <Alert severity="success" onClose={() => setBillUploadNotice("")}>{billUploadNotice}</Alert> : null}
-          {billExtractionResult ? (
-            <section className="member-bill-extraction-result" aria-live="polite">
-              <div className="member-bill-result-heading">
-                <div>
-                  <h3>Extracted Bill Data</h3>
-                  <p className="muted">{billExtractionResult.fileName} · {billExtractionResult.pageCount} page{billExtractionResult.pageCount === 1 ? "" : "s"} · {billExtractionResult.extraction.status.replace(/_/g, " ")}</p>
-                </div>
-                <span className={`status-badge ${billExtractionResult.extraction.status === "complete" ? "active" : "inactive"}`}>
-                  {billExtractionResult.extraction.status === "complete" ? "Complete" : "Review needed"}
-                </span>
-              </div>
-              <dl className="member-bill-result-grid">
-                {Object.entries(billExtractionResult.bill).map(([field, value]) => (
-                  <div key={field}>
-                    <dt>{billFieldLabel(field)}</dt>
-                    <dd>{formatBillValue(value)}</dd>
-                  </div>
-                ))}
-              </dl>
-              {billExtractionResult.extraction.issues?.length ? (
-                <div className="member-bill-result-issues">
-                  <strong>Review notes</strong>
-                  <ul>{billExtractionResult.extraction.issues.map((issue, index) => <li key={`${issue.field}-${index}`}>{issue.message}</li>)}</ul>
-                </div>
-              ) : null}
-              <details>
-                <summary>Show OCR text</summary>
-                <pre>{billExtractionResult.text || "No text was recognized."}</pre>
-              </details>
-            </section>
-          ) : null}
           <div className="member-bill-upload-actions">
-            <Button variant="outlined" startIcon={<FileText size={17} />} disabled={!billFile || isUploadingBill || isExtractingBillWithOpenAi} onClick={() => void extractBillWithOpenAi()}>
-              {isExtractingBillWithOpenAi ? "Extracting..." : "Extract with Azure OpenAI"}
-            </Button>
-            <Button variant="contained" startIcon={<Upload size={17} />} disabled={!billCompanyId || !billFile || isUploadingBill || isExtractingBillWithOpenAi} onClick={() => void uploadMemberBill()}>
-              {isUploadingBill ? "Processing..." : "Submit Bill"}
+            <Button variant="contained" startIcon={<Upload size={17} />} disabled={!billCompanyId || !billFile || isUploadingBill} onClick={() => void uploadMemberBill()}>
+              {isUploadingBill ? "Uploading..." : "Submit Bill"}
             </Button>
           </div>
         </section>
@@ -3841,6 +3804,11 @@ export function DashboardPage({ view }: DashboardPageProps) {
                     const rejected = selected.filter((file) => !isPdfFile(file));
                     setMeterInvoiceUploadError(rejected.length ? `Only PDF files can be uploaded. Not uploaded: ${rejected.map((file) => file.name).join(", ")}` : "");
                     const pdfs = selected.filter(isPdfFile);
+                    if (user?.role === "member") {
+                      if (rejected.length) window.alert(`Only PDF files can be uploaded. Not a PDF: ${rejected.map((file) => file.name).join(", ")}`);
+                      if (pdfs.length && viewedMeter.companyId != null) void submitMemberMeterBills(pdfs, Number(viewedMeter.companyId));
+                      return;
+                    }
                     if (pdfs.length) setMeterInvoiceUpload({ files: pdfs, accountNumber: viewedMeter.accountNumber });
                   }} />
                   {canEditMeters ? <Button variant="outlined" startIcon={<Pencil size={16} />} onClick={() => { const meter = viewedMeter; setViewedMeter(null); editMeter(meter); }}>Edit Meter</Button> : null}
@@ -3856,6 +3824,7 @@ export function DashboardPage({ view }: DashboardPageProps) {
                 })()}
                 </div>
               </div>
+              {meterInvoiceUploadNotice ? <Alert severity="success" onClose={() => setMeterInvoiceUploadNotice("")} sx={{ mb: 2 }}>{meterInvoiceUploadNotice}</Alert> : null}
               {meterInvoiceUploadError ? <Alert severity="error" onClose={() => setMeterInvoiceUploadError("")} sx={{ mb: 2 }}>{meterInvoiceUploadError}</Alert> : null}
               <div className={`company-account-layout contract-account-layout${meterTray ? "" : " company-account-layout-collapsed"}`}>
                 <div className="company-account-side">
@@ -3870,14 +3839,28 @@ export function DashboardPage({ view }: DashboardPageProps) {
                     <h2><FileText size={16} />Meter Information</h2>
                     <dl className="account-info-list">
                       <dt>Meter</dt><dd>{viewedMeter.meter ?? "-"}</dd>
-                      <dt>Company</dt>
+                      {viewedMeterCompanyInfo.parentName ? (
+                        <>
+                          <dt>Parent Company</dt>
+                          <dd>
+                            <button type="button" className="grid-link-button" onClick={() => {
+                              if (viewedMeterCompanyInfo.parentId == null) return;
+                              setViewedMeter(null);
+                              navigate(`/companies?companyId=${encodeURIComponent(viewedMeterCompanyInfo.parentId)}`);
+                            }} disabled={viewedMeterCompanyInfo.parentId == null}>
+                              {viewedMeterCompanyInfo.parentName}
+                            </button>
+                          </dd>
+                        </>
+                      ) : null}
+                      <dt>{viewedMeterCompanyInfo.parentName ? "Subcompany" : "Company"}</dt>
                       <dd>
                         <button type="button" className="grid-link-button" onClick={() => {
                           if (viewedMeter.companyId == null) return;
                           setViewedMeter(null);
                           navigate(`/companies?companyId=${encodeURIComponent(String(viewedMeter.companyId))}`);
                         }} disabled={viewedMeter.companyId == null}>
-                          {viewedMeterCompanyLabel || viewedCompany?.companyName || "-"}
+                          {viewedMeterCompanyInfo.name || viewedCompany?.companyName || "-"}
                         </button>
                       </dd>
                       <dt>Account Name</dt><dd>{viewedMeter.utilityAccountName || "-"}</dd>
@@ -5076,6 +5059,14 @@ function formatBillValue(value: unknown): string {
     return entries.length ? entries.map(([key, item]) => `${billFieldLabel(key)}: ${formatBillValue(item)}`).join(" · ") : "Not found";
   }
   return String(value);
+}
+
+/** Why a file is not a PDF (name, type and the %PDF- header are all checked); null when it is one. */
+async function pdfFileProblem(file: File): Promise<string | null> {
+  const message = `"${file.name}" is not a PDF. Only PDF bill files can be uploaded.`;
+  if (!isPdfFile(file)) return message;
+  const header = new Uint8Array(await file.slice(0, 5).arrayBuffer());
+  return String.fromCharCode(...header) === "%PDF-" ? null : message;
 }
 
 function fileToBase64(file: File) {

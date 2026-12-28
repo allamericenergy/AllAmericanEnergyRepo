@@ -5,6 +5,8 @@ import { CalendarClock, CheckCircle2, MessageSquareText, Reply } from "lucide-re
 import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import { api } from "../../lib/api";
+import { useAuthStore } from "../auth/authStore";
+import { MeterInvoiceUploadDialog } from "../dashboard/MeterInvoiceUploadDialog";
 
 interface TeamMember {
   id: string;
@@ -120,7 +122,79 @@ function ActivityFeed({
   return <div className="company-activity-list">{items.map((activity) => <ActivityItem key={activity.id} activity={activity} showCompany={showCompany} onToggle={onToggle} onReply={onReply} />)}</div>;
 }
 
+interface MemberBillUpload {
+  id: string; companyId: number; companyName: string | null; fileName: string; sharePointItemId: string;
+  uploadedByName: string; uploadedByEmail: string; uploadedOn: string;
+}
+
+/** SuperAdmin to-do: bills members uploaded. Upload extracts the bill and inserts it into the account's invoices. */
+function MemberBillUploadsTodo() {
+  const queryClient = useQueryClient();
+  const uploads = useQuery({
+    queryKey: ["member-bill-uploads"],
+    queryFn: async () => (await api.get("/reports/member-bill-uploads")).data as { data: MemberBillUpload[] },
+    retry: false
+  });
+  const [loadingId, setLoadingId] = useState("");
+  const [error, setError] = useState("");
+  const [active, setActive] = useState<{ upload: MemberBillUpload; file: File } | null>(null);
+  const rows = uploads.data?.data ?? [];
+
+  async function openUpload(upload: MemberBillUpload) {
+    setError("");
+    setLoadingId(upload.id);
+    try {
+      const response = await api.get(`/reports/sharepoint-files/${encodeURIComponent(upload.sharePointItemId)}/content`, { responseType: "blob" });
+      setActive({ upload, file: new File([response.data as Blob], upload.fileName, { type: "application/pdf" }) });
+    } catch (loadError) {
+      setError(requestError(loadError) ?? "Unable to open the uploaded file from SharePoint.");
+    } finally {
+      setLoadingId("");
+    }
+  }
+
+  async function markProcessed(upload: MemberBillUpload) {
+    try {
+      await api.post(`/reports/member-bill-uploads/${upload.id}/processed`, {});
+      await queryClient.invalidateQueries({ queryKey: ["member-bill-uploads"] });
+    } catch (processError) {
+      setError(requestError(processError) ?? "The invoice was saved, but the upload could not be marked processed.");
+    }
+  }
+
+  return (
+    <section className="panel activity-list-panel">
+      <h2>Member bill uploads</h2>
+      {error ? <Alert severity="error" onClose={() => setError("")}>{error}</Alert> : null}
+      {uploads.isError ? <Alert severity="error">{requestError(uploads.error) ?? "Unable to load member bill uploads."}</Alert> : null}
+      {!rows.length && !uploads.isLoading ? <p className="muted">No member bills are waiting to be processed.</p> : null}
+      {rows.length ? (
+        <div className="member-upload-table-wrap">
+          <table className="member-upload-table">
+            <thead><tr><th>File name</th><th>Company</th><th>Uploaded by</th><th>Email</th><th>Uploaded date</th><th /></tr></thead>
+            <tbody>
+              {rows.map((upload) => (
+                <tr key={upload.id}>
+                  <td>{upload.fileName}</td>
+                  <td>{upload.companyName ?? "-"}</td>
+                  <td>{upload.uploadedByName}</td>
+                  <td>{upload.uploadedByEmail}</td>
+                  <td>{new Date(upload.uploadedOn).toLocaleString()}</td>
+                  <td><Button size="small" variant="contained" disabled={Boolean(loadingId) || Boolean(active)} onClick={() => void openUpload(upload)}>{loadingId === upload.id ? "Opening..." : "Upload"}</Button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+      {active ? <MeterInvoiceUploadDialog files={[active.file]} meterAccountNumber={null} anyMeter
+        onClose={() => setActive(null)} onSaved={() => void markProcessed(active.upload)} /> : null}
+    </section>
+  );
+}
+
 export function MyActivityPage() {
+  const isSuperAdmin = useAuthStore((state) => state.user?.role) === "superadmin";
   const [error, setError] = useState("");
   const queryClient = useQueryClient();
   const activities = useQuery({
@@ -170,6 +244,7 @@ export function MyActivityPage() {
       {error ? <Alert severity="error">{error}</Alert> : null}
       {activities.isError ? <Alert severity="error">{requestError(activities.error) ?? "Unable to load your activities."}</Alert> : null}
       {activities.isLoading ? <p className="muted">Loading activities...</p> : null}
+      {isSuperAdmin ? <MemberBillUploadsTodo /> : null}
       <div className="assigned-activity-sections">
         <section className="panel activity-list-panel">
           <h2>To-do</h2>
