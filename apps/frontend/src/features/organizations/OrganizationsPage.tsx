@@ -1,6 +1,7 @@
 import { MasterAccountNumberPanel, type MasterAccountNumberRow } from "./MasterAccountNumberPanel";
 import { AccountReportPage } from "./AccountReportPage";
 import { UploadColumnsPanel } from "./UploadColumnsPanel";
+import { UploadFilesPanel } from "./UploadFilesPanel";
 import { InvoiceServiceColumnsPanel } from "./InvoiceServiceColumnsPanel";
 import { ExtractPdfDialog, hasParkedExtraction, type ExtractPdfReturnState } from "./ExtractPdfDialog";
 import {
@@ -118,7 +119,7 @@ const meterValueSections = [
 
 type LocationSection = typeof locationSections[number]["key"];
 type MeterValueSection = typeof meterValueSections[number]["key"];
-type OrganizationSection = "account-report" | "upload-columns" | "invoice-service-columns" | "master-account-numbers" | "organizations" | "notes" | LocationSection | MeterValueSection | typeof legacySections[number]["key"];
+type OrganizationSection = "upload-files" | "account-report" | "upload-columns" | "invoice-service-columns" | "master-account-numbers" | "organizations" | "notes" | LocationSection | MeterValueSection | typeof legacySections[number]["key"];
 
 export function OrganizationsPage() {
   const queryClient = useQueryClient();
@@ -147,6 +148,7 @@ export function OrganizationsPage() {
   const requestedSection = searchParams.get("section");
   const companyNotesId = searchParams.get("companyId");
   const validSections = [
+    "upload-files",
     "account-report",
     "upload-columns",
     "invoice-service-columns",
@@ -188,6 +190,7 @@ export function OrganizationsPage() {
         <h2>Organization</h2>
         <button type="button" className={section === "account-report" ? "active" : ""} onClick={() => selectSection("account-report")}><CircleDollarSign size={18} /> Account Report</button>
         <button type="button" onClick={() => setExtractPdfOpen(true)}><Upload size={18} /> ExtractPDF</button>
+        <button type="button" className={section === "upload-files" ? "active" : ""} onClick={() => selectSection("upload-files")}><Upload size={18} /> UploadFiles</button>
         <button type="button" className={section === "upload-columns" ? "active" : ""} onClick={() => selectSection("upload-columns")}><Columns3 size={18} /> UploadsColumns</button>
         <button type="button" className={section === "invoice-service-columns" ? "active" : ""} onClick={() => selectSection("invoice-service-columns")}><Columns3 size={18} /> invoiceServiceColumns</button>
         <button type="button" className={section === "organizations" ? "active" : ""} onClick={() => selectSection("organizations")}>
@@ -235,6 +238,8 @@ export function OrganizationsPage() {
             ) : null}
             <IntiliGrid checkboxSelection exportFileName="companies" columns={organizationColumns} rows={organizations.data?.data ?? []} onRowClick={setViewedOrganization} />
           </section>
+        ) : section === "upload-files" ? (
+          <UploadFilesPanel />
         ) : section === "upload-columns" ? (
           <UploadColumnsPanel />
         ) : section === "invoice-service-columns" ? (
