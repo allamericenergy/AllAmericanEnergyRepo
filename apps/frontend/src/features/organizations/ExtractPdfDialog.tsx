@@ -255,7 +255,7 @@ export function ExtractPdfDialog({ open, onClose, resume }: { open: boolean; onC
           // A Bill Check of OK (new charges + balance forward = invoice cost) turns the cell green.
           ...(key === "billCheck" ? {
             renderCell: ({ value }) => value === "OK"
-              ? <span className="bill-check-ok" title="Total New Charges + Balance Forward = Total Invoice Cost">OK</span>
+              ? <span className="bill-check-ok" title="Total New Charges + Miscellaneous Charges + Balance Forward = Total Invoice Cost">OK</span>
               : String(value ?? "")
           } : {})
         })),

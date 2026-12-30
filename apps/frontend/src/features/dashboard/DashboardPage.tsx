@@ -16,7 +16,7 @@ import { hasMeterInputData } from "../../lib/spreadsheetRows";
 import { IntiliGrid, type GridColumn, type GridSortModel } from "@intiligrid";
 import { useAuthStore } from "../auth/authStore";
 import { InvoiceCostLineChart, UsageBarChart, type UsagePoint } from "./UsagePieChart";
-import { billCheck, formatInvoiceValue, INVOICE_SECTIONS, invoiceChangeFormat, invoiceNumber, invoiceOptionLabel, invoicePercentFormat, invoiceStatementKey, invoiceTypeForProduct, normalizeInvoiceKey, openInvoiceCompare, visibleInvoiceKeys, type MeterInvoiceRow } from "../invoices/invoiceFields";
+import { billCheck, foldMiscellaneousCharges, formatInvoiceValue, INVOICE_SECTIONS, invoiceChangeFormat, invoiceNumber, invoiceOptionLabel, invoicePercentFormat, invoiceStatementKey, invoiceTypeForProduct, normalizeInvoiceKey, openInvoiceCompare, visibleInvoiceKeys, type MeterInvoiceRow } from "../invoices/invoiceFields";
 import { MembersPanel } from "../members/MembersPage";
 import type { ExtractPdfReturnState } from "../organizations/ExtractPdfDialog";
 import { isPdfFile, MeterInvoiceUploadDialog } from "./MeterInvoiceUploadDialog";
@@ -544,7 +544,7 @@ export function DashboardPage({ view }: DashboardPageProps) {
     queryKey: ["viewed-meter-invoices", viewedMeter?.id, user?.id],
     queryFn: async ({ signal }) => {
       const response = await api.get<MeterInvoicesResponse>(`/utility-invoices/by-meter/${viewedMeter!.id}`, { signal });
-      return { ...response.data, data: response.data.data.map((row, index): MeterInvoiceRow => ({ ...row, id: String(row.InvoiceID ?? `row-${index}`) })) };
+      return { ...response.data, data: foldMiscellaneousCharges(response.data.data.map((row, index): MeterInvoiceRow => ({ ...row, id: String(row.InvoiceID ?? `row-${index}`) }))) };
     },
     enabled: Boolean(viewedMeter),
     retry: false
@@ -557,6 +557,7 @@ export function DashboardPage({ view }: DashboardPageProps) {
     const columnKey = (name: string) => Object.keys(rows[0]).find((key) => key.replace(/[^A-Za-z0-9]/g, "").toLowerCase() === name);
     const newChargesKey = columnKey("totalnewcharges");
     const balanceForwardKey = columnKey("balanceforward");
+    const miscellaneousKey = columnKey("miscellaneouscharges");
     const invoiceCostKey = columnKey("totalinvoicecost");
     const billCheckKey = columnKey("billcheck");
     const documentTitleKey = columnKey("documenttitle");
@@ -567,6 +568,7 @@ export function DashboardPage({ view }: DashboardPageProps) {
       field: "file",
       headerName: "File",
       width: 80,
+      pinned: "left",
       sortable: false,
       renderCell: ({ row }) => {
         const name = fileName(row);
@@ -591,9 +593,41 @@ export function DashboardPage({ view }: DashboardPageProps) {
       },
       exportValue: (row) => fileName(row)
     };
+    // Opens the company's activity page (to tag a team member about this invoice) in a new tab, so the meter view stays open.
+    const activityColumn: GridColumn<MeterInvoiceRow> = {
+      field: "activity",
+      headerName: "Activity",
+      width: 90,
+      pinned: "left",
+      sortable: false,
+      renderCell: ({ row }) => companyId == null ? "-" : (
+        <Tooltip title="Add Note">
+          <IconButton
+            size="small"
+            aria-label={`Add note for invoice ${String(row.id)}`}
+            onClick={(event) => {
+              event.stopPropagation();
+              // The activity page opens as a Note for a Super Admin, pre-filled with the company, account number and meter of this invoice.
+              const value = (name: string) => String(Object.entries(row).find(([key]) => normalizeInvoiceKey(key) === name)?.[1] ?? "").trim();
+              const params = new URLSearchParams({
+                source: "invoice",
+                company: viewedMeter?.companyName ?? "",
+                account: value("accountnumber") || String(viewedMeter?.accountNumber ?? ""),
+                meter: value("meter") || String(viewedMeter?.meter ?? "")
+              });
+              window.open(`/companies/${encodeURIComponent(String(companyId))}/activities?${params.toString()}`, "_blank", "noopener");
+            }}
+            onMouseDown={(event) => event.stopPropagation()}
+          >
+            <Activity size={16} />
+          </IconButton>
+        </Tooltip>
+      ),
+      exportValue: () => ""
+    };
     // Columns chosen in Organization → invoiceServiceColumns for this meter's utility and product, else the defaults.
     const visibleKeys = visibleInvoiceKeys(Object.keys(rows[0]).filter((key) => key !== "id"), viewedMeterInvoices.data?.visibleColumns);
-    return [fileColumn, ...visibleKeys.map((key) => {
+    return [fileColumn, activityColumn, ...visibleKeys.map((key) => {
       const sample = rows.find((row) => row[key] != null && row[key] !== "")?.[key];
       const isDate = typeof sample === "string" && /^\d{4}-\d{2}-\d{2}(T|$)/.test(sample);
       const isFlag = typeof sample === "boolean";
@@ -601,7 +635,8 @@ export function DashboardPage({ view }: DashboardPageProps) {
         const check = (row: MeterInvoiceRow) => billCheck(
           newChargesKey && row[newChargesKey],
           balanceForwardKey && row[balanceForwardKey],
-          invoiceCostKey && row[invoiceCostKey]
+          invoiceCostKey && row[invoiceCostKey],
+          miscellaneousKey && row[miscellaneousKey]
         );
         return {
           field: key,
@@ -611,7 +646,7 @@ export function DashboardPage({ view }: DashboardPageProps) {
             const result = check(row);
             if (!result) return "-";
             return <span className={`bill-check-cell ${result.matches ? "bill-check-match" : "bill-check-mismatch"}`}
-              title={`Total New Charges + Balance Forward = ${result.text}; Total Invoice Cost = ${result.invoiceText}`}>{result.text}</span>;
+              title={`Total New Charges + Miscellaneous Charges + Balance Forward = ${result.text}; Total Invoice Cost = ${result.invoiceText}`}>{result.text}</span>;
           },
           exportValue: (row) => check(row)?.text ?? ""
         } as GridColumn<MeterInvoiceRow>;
@@ -624,7 +659,7 @@ export function DashboardPage({ view }: DashboardPageProps) {
         ...(isDate ? { valueFormatter: formatDate } : isFlag ? { valueFormatter: (value: unknown) => (value ? "Yes" : "No") } : {})
       } as GridColumn<MeterInvoiceRow>;
     })];
-  }, [viewedMeterInvoices.data, viewedMeter?.companyId, viewedMeter?.product]);
+  }, [viewedMeterInvoices.data, viewedMeter?.companyId, viewedMeter?.product, viewedMeter?.companyName, viewedMeter?.accountNumber, viewedMeter?.meter]);
   // Statement date + total invoice cost / total usage per invoice, for the meter view charts.
   const { meterCostPoints, meterUsagePoints } = useMemo(() => {
     const rows = viewedMeterInvoices.data?.data ?? [];
@@ -3951,6 +3986,7 @@ export function DashboardPage({ view }: DashboardPageProps) {
           meterLabel={viewedMeter.meter || viewedMeter.accountNumber || String(viewedMeter.id)}
           tableLabel={meterInvoiceTableLabel}
           companyId={viewedMeter.companyId}
+          companyName={viewedMeter.companyName}
           productFolder={utilityBillsFolderForProduct(viewedMeterInvoices.data?.product ?? viewedMeter.product)}
           onClose={() => setViewedInvoice(null)}
         />
@@ -5217,18 +5253,19 @@ function PdfIcon({ size = 22 }: { size?: number }) {
 }
 
 /** Meter view → Related Invoice List row click: every column of the selected invoice, with an optional side-by-side compare. */
-function InvoiceViewDialog({ invoice, invoices, meterLabel, tableLabel, companyId, productFolder, onClose }: {
+function InvoiceViewDialog({ invoice, invoices, meterLabel, tableLabel, companyId, companyName, productFolder, onClose }: {
   invoice: MeterInvoiceRow;
   invoices: MeterInvoiceRow[];
   meterLabel: string;
   tableLabel: string;
   companyId: string | number | null | undefined;
+  companyName?: string | null;
   productFolder: string | null | undefined;
   onClose: () => void;
 }) {
   const entries = Object.entries(invoice).filter(([key]) => key !== "id");
   const find = (name: string) => entries.find(([key]) => normalizeInvoiceKey(key) === name)?.[1];
-  const check = billCheck(find("totalnewcharges"), find("balanceforward"), find("totalinvoicecost"));
+  const check = billCheck(find("totalnewcharges"), find("balanceforward"), find("totalinvoicecost"), find("miscellaneouscharges"));
   const documentTitle = String(find("documenttitle") ?? "").trim();
   const documentHref = documentTitle && companyId != null ? (() => {
     const params = new URLSearchParams({ fileName: documentTitle });
@@ -5262,7 +5299,8 @@ function InvoiceViewDialog({ invoice, invoices, meterLabel, tableLabel, companyI
   const comparedCheck = compared ? billCheck(
     Object.entries(compared).find(([key]) => normalizeInvoiceKey(key) === "totalnewcharges")?.[1],
     Object.entries(compared).find(([key]) => normalizeInvoiceKey(key) === "balanceforward")?.[1],
-    Object.entries(compared).find(([key]) => normalizeInvoiceKey(key) === "totalinvoicecost")?.[1]
+    Object.entries(compared).find(([key]) => normalizeInvoiceKey(key) === "totalinvoicecost")?.[1],
+    Object.entries(compared).find(([key]) => normalizeInvoiceKey(key) === "miscellaneouscharges")?.[1]
   ) : null;
   const displayValue = (key: string, value: unknown, rowCheck: ReturnType<typeof billCheck>) =>
     normalizeInvoiceKey(key) === "billcheck" && rowCheck ? rowCheck.text : formatInvoiceValue(value);
@@ -5278,6 +5316,9 @@ function InvoiceViewDialog({ invoice, invoices, meterLabel, tableLabel, companyI
           <div className="company-account-actions">
             {documentHref ? (
               <Button variant="outlined" startIcon={<PdfIcon size={18} />} href={documentHref} target="_blank" rel="noreferrer">Open PDF</Button>
+            ) : null}
+            {companyId != null ? (
+              <Button variant="outlined" startIcon={<Activity size={16} />} href={`/companies/${encodeURIComponent(String(companyId))}/activities?${new URLSearchParams({ source: "invoice", company: companyName ?? "", account: String(find("accountnumber") ?? ""), meter: String(find("meter") ?? "") }).toString()}`} target="_blank" rel="noreferrer">Add Note</Button>
             ) : null}
             <Tooltip title={others.length ? "" : "No other invoices for this meter"}>
               <span>

@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { isAxiosError } from "axios";
 import { CalendarClock, CheckCircle2, MessageSquareText, Reply } from "lucide-react";
 import { useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useParams, useSearchParams } from "react-router-dom";
 import { api } from "../../lib/api";
 import { useAuthStore } from "../auth/authStore";
 import { MeterInvoiceUploadDialog } from "../dashboard/MeterInvoiceUploadDialog";
@@ -280,7 +280,10 @@ export function MyActivityPage() {
 
 export function CompanyActivityPage() {
   const { companyId = "" } = useParams<{ companyId: string }>();
-  const [type, setType] = useState<"note" | "todo">("todo");
+  // Opened from a Related Invoice List row: Note only, tagged to a Super Admin, with the invoice's company, account number and meter as the text.
+  const [searchParams] = useSearchParams();
+  const fromInvoice = searchParams.get("source") === "invoice";
+  const [type, setType] = useState<"note" | "todo">(fromInvoice ? "note" : "todo");
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [assigneeId, setAssigneeId] = useState("");
@@ -297,6 +300,21 @@ export function CompanyActivityPage() {
     retry: false
   });
 
+  // Members can only tag a Super Admin, who is preselected; other roles see the whole team.
+  const isMember = useAuthStore((state) => state.user?.role) === "member";
+  const teamOptions = (team.data?.data ?? []).filter((member) => !isMember || member.role === "superadmin");
+  useEffect(() => {
+    if (isMember && !assigneeId && teamOptions.length) setAssigneeId(teamOptions[0].id);
+  }, [isMember, assigneeId, teamOptions]);
+  const [invoiceTextSet, setInvoiceTextSet] = useState(false);
+  useEffect(() => {
+    if (!fromInvoice || invoiceTextSet) return;
+    const company = activities.data?.company.companyName || searchParams.get("company") || "";
+    if (!activities.data && !searchParams.get("company")) return;
+    setDescription(`Company: ${company}\nAccount Number: ${searchParams.get("account") ?? ""}\nMeter: ${searchParams.get("meter") ?? ""}\n`);
+    setInvoiceTextSet(true);
+  }, [fromInvoice, invoiceTextSet, activities.data, searchParams]);
+
   useEffect(() => {
     if (!companyId) return;
     void api.post("/reports/activity-notifications/read", { companyId })
@@ -310,7 +328,7 @@ export function CompanyActivityPage() {
     setError("");
     try {
       await api.post(`/reports/tbl-companies/${companyId}/activities`, { type, title: title.trim(), description: description.trim(), assigneeId, dueDate: type === "todo" ? dueDate || undefined : undefined, priority });
-      setTitle(""); setDescription(""); setDueDate("");
+      setTitle(""); setDescription(fromInvoice ? `Company: ${activities.data?.company.companyName || searchParams.get("company") || ""}\nAccount Number: ${searchParams.get("account") ?? ""}\nMeter: ${searchParams.get("meter") ?? ""}\n` : ""); setDueDate("");
       await activities.refetch();
     } catch (saveError) {
       setError(requestError(saveError) ?? "Unable to add the activity.");
@@ -349,10 +367,10 @@ export function CompanyActivityPage() {
       <div className="company-activity-layout">
         <section className="panel activity-editor-panel">
           <h2>Add activity</h2>
-          <TextField select label="Activity type" value={type} onChange={(event) => setType(event.target.value as "note" | "todo")}><MenuItem value="todo">To-do</MenuItem><MenuItem value="note">Note</MenuItem></TextField>
+          <TextField select label="Activity type" value={type} onChange={(event) => setType(event.target.value as "note" | "todo")}>{fromInvoice ? null : <MenuItem value="todo">To-do</MenuItem>}<MenuItem value="note">Note</MenuItem></TextField>
           <TextField label="Title" required value={title} onChange={(event) => setTitle(event.target.value)} />
           <TextField select label="Tag team member" required value={assigneeId} onChange={(event) => setAssigneeId(event.target.value)}>
-            {(team.data?.data ?? []).map((member) => <MenuItem key={member.id} value={member.id}>{teamName(member)} ({member.role})</MenuItem>)}
+            {teamOptions.map((member) => <MenuItem key={member.id} value={member.id}>{teamName(member)} ({member.role})</MenuItem>)}
           </TextField>
           {type === "todo" ? <><TextField label="Due date" type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} slotProps={{ inputLabel: { shrink: true } }} /><TextField select label="Priority" value={priority} onChange={(event) => setPriority(event.target.value)}>{["low", "medium", "high", "urgent"].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}</TextField></> : null}
           <TextField label={type === "todo" ? "What needs to be done?" : "Notes"} required multiline minRows={5} value={description} onChange={(event) => setDescription(event.target.value)} />

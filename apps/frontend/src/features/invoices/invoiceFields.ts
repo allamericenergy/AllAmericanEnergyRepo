@@ -44,13 +44,13 @@ export function amountCents(value: unknown): number | null {
   return Number.isFinite(number) ? Math.round(number * 100) : null;
 }
 
-/** Bill check: Total New Charges + Balance Forward, compared with Total Invoice Cost to the cent. */
-export function billCheck(newCharges: unknown, balanceForward: unknown, invoiceCost: unknown) {
+/** Bill check: Total New Charges + Miscellaneous Charges (when not empty) + Balance Forward, compared with Total Invoice Cost to the cent. */
+export function billCheck(newCharges: unknown, balanceForward: unknown, invoiceCost: unknown, miscellaneousCharges?: unknown) {
   const charges = amountCents(newCharges);
   const balance = amountCents(balanceForward);
   const invoice = amountCents(invoiceCost);
   if (charges === null || balance === null || invoice === null) return null;
-  const sum = charges + balance;
+  const sum = charges + (amountCents(miscellaneousCharges) ?? 0) + balance;
   const format = (cents: number) => (cents / 100).toFixed(2);
   return { text: format(sum), invoiceText: format(invoice), matches: sum === invoice };
 }
@@ -72,7 +72,30 @@ export const DEFAULT_HIDDEN_INVOICE_COLUMNS = new Set([
 export function visibleInvoiceKeys(rowKeys: string[], configured?: string[] | null): string[] {
   const byName = new Map(rowKeys.map((key) => [normalizeInvoiceKey(key), key]));
   const chosen = (configured ?? []).flatMap((name) => byName.get(normalizeInvoiceKey(name)) ?? []);
-  return chosen.length ? [...new Set(chosen)] : rowKeys.filter((key) => !DEFAULT_HIDDEN_INVOICE_COLUMNS.has(normalizeInvoiceKey(key)));
+  const keys = chosen.length ? [...new Set(chosen)] : rowKeys.filter((key) => !DEFAULT_HIDDEN_INVOICE_COLUMNS.has(normalizeInvoiceKey(key)));
+  // Miscellaneous Charges is never a column of its own: it is folded into Total New Charges.
+  return keys.filter((key) => normalizeInvoiceKey(key) !== "miscellaneouscharges");
+}
+
+/**
+ * Hides the Miscellaneous Charges column: when a row has a Miscellaneous
+ * Charges amount, Total New Charges shows Total New Charges + Miscellaneous
+ * Charges (the Bill Check then adds only Balance Forward to it). Rows without
+ * an amount keep their Total New Charges.
+ */
+export function foldMiscellaneousCharges<T extends MeterInvoiceRow>(rows: T[]): T[] {
+  return rows.map((row) => {
+    const miscKey = Object.keys(row).find((key) => normalizeInvoiceKey(key) === "miscellaneouscharges");
+    if (!miscKey) return row;
+    const rest: MeterInvoiceRow = { ...row };
+    const misc = rest[miscKey];
+    delete rest[miscKey];
+    const newChargesKey = Object.keys(rest).find((key) => normalizeInvoiceKey(key) === "totalnewcharges");
+    const miscCents = amountCents(misc);
+    const chargesCents = newChargesKey ? amountCents(rest[newChargesKey]) : null;
+    if (!newChargesKey || miscCents === null || chargesCents === null) return rest as T;
+    return { ...rest, [newChargesKey]: ((chargesCents + miscCents) / 100).toFixed(2) } as T;
+  });
 }
 
 export const INVOICE_SECTIONS: Array<{ title: string; match: (key: string, value: unknown) => boolean }> = [

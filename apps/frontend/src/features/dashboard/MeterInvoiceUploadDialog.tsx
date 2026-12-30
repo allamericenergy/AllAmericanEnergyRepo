@@ -45,7 +45,7 @@ interface RowSave {
 /** One invoice row: a whole bill, or one meter of a bill that lists several. */
 interface InvoiceRow { id: string; item: UploadItem; result?: ExtractionResult; meterLabel: string }
 type SaveResult =
-  | { status: "inserted"; table: string; invoiceId: string }
+  | { status: "inserted"; table: string; invoiceId: string; updated?: boolean }
   | { status: "duplicate"; matchCount: number; invoiceId: string }
   | { status: "failed"; message: string };
 
@@ -198,14 +198,14 @@ export function MeterInvoiceUploadDialog({ files, meterAccountNumber, anyMeter, 
     ...current, ...Object.fromEntries(ids.map((id) => [id, { ...current[id], ...patch } as RowSave]))
   }));
 
-  async function save(toSave: InvoiceRow[], allowDuplicate = false) {
+  async function save(toSave: InvoiceRow[], updateExisting = false) {
     if (!toSave.length || saving) return;
     setSaving(true);
     setSaveError("");
     try {
       const { data } = await api.post<{ data: SaveResult[] }>("/utility-invoices", {
         invoices: toSave.map(({ item, result }) => ({
-          fileName: item.file.name, billType: result!.billType, bill: result!.bill, allowDuplicate,
+          fileName: item.file.name, billType: result!.billType, bill: result!.bill, updateExisting,
           extraction: { status: result!.extraction.status, confidence: result!.extraction.confidence ?? null, processedOn: result!.extraction.processedOn }
         }))
       });
@@ -216,7 +216,7 @@ export function MeterInvoiceUploadDialog({ files, meterAccountNumber, anyMeter, 
           if (!result) return;
           next[row.id] = {
             status: result.status,
-            message: result.status === "inserted" ? `Saved to ${result.table} (Invoice ID ${result.invoiceId}).`
+            message: result.status === "inserted" ? `${result.updated ? "Updated existing invoice in" : "Saved to"} ${result.table} (Invoice ID ${result.invoiceId}).`
               : result.status === "duplicate" ? `Duplicate: ${result.matchCount} existing invoice(s) with the same Account Number, Service Ref/POD, Meter and Statement Date.`
                 : result.message
           };
@@ -326,7 +326,7 @@ export function MeterInvoiceUploadDialog({ files, meterAccountNumber, anyMeter, 
     <DialogActions>
       <Button onClick={close} disabled={saving}>{running ? "Cancel" : "Close"}</Button>
       {duplicates.length ? <Button variant="outlined" color="warning" disabled={saving} onClick={() => void save(duplicates, true)}>
-        Insert duplicates anyway ({duplicates.length})
+        Update existing duplicates ({duplicates.length})
       </Button> : null}
       <Button variant="contained" color="success" disabled={running || saving || !savable.length}
         startIcon={saving ? <CircularProgress size={14} /> : <Database size={16} />} onClick={() => void save(savable)}>

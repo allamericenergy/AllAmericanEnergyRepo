@@ -17,15 +17,17 @@ const cents = (value: string | undefined) => {
   return text !== "" && Number.isFinite(number) ? Math.round(number * 100) : null;
 };
 
-/** Same rule as the extractor: Total New Charges + Balance Forward must equal Total Invoice Cost. */
+/** Same rule as the extractor: Total New Charges + Miscellaneous Charges (when not empty) + Balance Forward must equal Total Invoice Cost. */
 function calculateBillCheck(bill: Record<string, string>) {
   const charges = cents(bill.totalNewCharges);
   const balance = cents(bill.balanceForward);
   const invoice = cents(bill.totalInvoiceCost);
   if (charges == null || balance == null || invoice == null) return "";
   const money = (value: number) => (value / 100).toFixed(2);
-  const expected = charges + balance;
-  return expected === invoice ? "OK" : `Mismatch: ${money(charges)} + ${money(balance)} = ${money(expected)}, invoice ${money(invoice)}`;
+  const misc = cents(bill.miscellaneousCharges);
+  const expected = charges + (misc ?? 0) + balance;
+  const sum = misc == null ? `${money(charges)} + ${money(balance)}` : `${money(charges)} + ${money(misc)} + ${money(balance)}`;
+  return expected === invoice ? "OK" : `Mismatch: ${sum} = ${money(expected)}, invoice ${money(invoice)}`;
 }
 
 function errorText(cause: unknown) {

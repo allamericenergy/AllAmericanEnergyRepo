@@ -7,7 +7,7 @@ import { useSearchParams } from "react-router-dom";
 import { api } from "../../lib/api";
 import { loadAllMeters } from "../../lib/loadAllMeters";
 import {
-  billCheck, formatInvoiceValue, INVOICE_SECTIONS, INVOICE_TYPES, invoiceChangeFormat, invoiceNumber, invoicePercentFormat,
+  billCheck, foldMiscellaneousCharges, formatInvoiceValue, INVOICE_SECTIONS, INVOICE_TYPES, invoiceChangeFormat, invoiceNumber, invoicePercentFormat,
   invoiceStatementKey, invoiceTypeForProduct, normalizeInvoiceKey, type InvoiceType, type MeterInvoiceRow
 } from "./invoiceFields";
 
@@ -30,7 +30,7 @@ const field = (row: MeterInvoiceRow, name: string) => {
   const key = Object.keys(row).find((column) => normalizeInvoiceKey(column) === name);
   return key ? row[key] : undefined;
 };
-const rowCheck = (row: MeterInvoiceRow) => billCheck(field(row, "totalnewcharges"), field(row, "balanceforward"), field(row, "totalinvoicecost"));
+const rowCheck = (row: MeterInvoiceRow) => billCheck(field(row, "totalnewcharges"), field(row, "balanceforward"), field(row, "totalinvoicecost"), field(row, "miscellaneouscharges"));
 
 /** Invoice Compare: pick a type and account number, choose invoices, see them side by side. */
 export function InvoiceComparePage() {
@@ -80,7 +80,7 @@ export function InvoiceComparePage() {
       const response = await api.get<SearchResponse>("/utility-invoices/search", {
         params: { type, accountNumber: account || undefined, companyId: companyId || undefined }, signal
       });
-      return { ...response.data, data: response.data.data.map((row, index): MeterInvoiceRow => ({ ...row, id: String(row.InvoiceID ?? `row-${index}`) })) };
+      return { ...response.data, data: foldMiscellaneousCharges(response.data.data.map((row, index): MeterInvoiceRow => ({ ...row, id: String(row.InvoiceID ?? `row-${index}`) }))) };
     },
     enabled: Boolean(account || companyId),
     retry: false
