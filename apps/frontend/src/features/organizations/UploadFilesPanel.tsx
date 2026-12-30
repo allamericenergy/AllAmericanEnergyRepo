@@ -83,7 +83,7 @@ export function UploadFilesPanel() {
   return (
     <section className="panel upload-files-panel">
       <div className="panel-title-row"><h2>UploadFiles</h2></div>
-      <p className="muted">Choose bill PDFs. Each file name must contain the account number and a year; the text before the account number is removed and the file is saved in the company's UtilityBills/product/account number/year folder in SharePoint.</p>
+      <p className="muted">Choose bill PDFs. Each file name must be like accountnumber_date (for example 57975506031_10-22-2026.pdf); any text before the account number is removed and the file is saved in the company's UtilityBills/product/account number/year folder in SharePoint.</p>
       {notice ? <Alert severity="error" onClose={() => setNotice("")}>{notice}</Alert> : null}
       <div className="upload-files-actions">
         <input ref={input} type="file" accept="application/pdf,.pdf" multiple hidden onChange={(event) => choose(event.target.files)} />
