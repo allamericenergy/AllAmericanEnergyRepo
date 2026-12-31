@@ -78,6 +78,19 @@ function emptyMemberForm(): MemberForm {
   return { firstName: "", lastName: "", email: "", phone: "", company: "", department: "", designation: "", memberType: "member", notes: "", password: "" };
 }
 
+/** The API returns at most 500 members per request, so fetch every page. */
+async function fetchAllMembers(companyId: string | number | undefined) {
+  const data: MemberRow[] = [];
+  let total = 0;
+  do {
+    const page = (await api.get("/reports/members", { params: { companyId, take: 500, skip: data.length } })).data as { total: number; data: MemberRow[] };
+    total = page.total;
+    if (!page.data.length) break;
+    data.push(...page.data);
+  } while (data.length < total);
+  return { total, data };
+}
+
 export function MembersPage(props: MembersPageProps) {
   const user = useAuthStore((state) => state.user);
   const canAdd = props.canAdd ?? (user?.role === "superadmin" || user?.role === "admin");
@@ -112,14 +125,12 @@ export function MembersPanel({ companyId, companyIds, companyLabels, canAdd = fa
   const [form, setForm] = useState<MemberForm>(emptyMemberForm());
   const members = useQuery({
     queryKey: ["members", companyId ?? "all", companyIds?.map(String).join(",") ?? "", user?.id],
-    queryFn: async () => (
-      await api.get("/reports/members", { params: { companyId: companyId ?? (companyIds?.length === 1 ? companyIds[0] : undefined) } })
-    ).data as { total: number; data: MemberRow[] },
+    queryFn: () => fetchAllMembers(companyId ?? (companyIds?.length === 1 ? companyIds[0] : undefined)),
     retry: false
   });
   const existingMembers = useQuery({
     queryKey: ["members", "association-options", user?.id],
-    queryFn: async () => (await api.get("/reports/members")).data as { total: number; data: MemberRow[] },
+    queryFn: () => fetchAllMembers(undefined),
     enabled: Boolean(companyId && formOpen && formMode === "create"),
     retry: false
   });
@@ -343,7 +354,7 @@ export function MembersPanel({ companyId, companyIds, companyLabels, canAdd = fa
         {members.isError ? <p className="error">{memberError(members.error) ?? "Unable to load members."}</p> : null}
         {members.isLoading ? <p className="muted">Loading members...</p> : null}
         <div className={compact ? "contract-grid-wrap members-grid-wrap" : "members-grid-wrap"}>
-          <IntiliGrid key={gridKey} exportFileName="members" checkboxSelection columns={columns} rows={rows} onSelectionChange={(_ids, selectedRows) => setSelectedMembers(selectedRows)} />
+          <IntiliGrid key={gridKey} initialPageSize={100} exportFileName="members" checkboxSelection columns={columns} rows={rows} onSelectionChange={(_ids, selectedRows) => setSelectedMembers(selectedRows)} />
         </div>
       </section>
 
